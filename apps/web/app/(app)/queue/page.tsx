@@ -30,6 +30,7 @@ import { filamentOptions } from '@/lib/filament-options'
 import { spoolLoadTarget } from '@/lib/load-target'
 import { NotPermitted } from '@/components/shell/not-permitted'
 import { NextUpHint } from '@/components/printer/next-up-hint'
+import { AutoRefresh } from '@/components/ui/auto-refresh'
 import { Button } from '@/components/ui/button'
 import { ClockTime } from '@/components/ui/clock-time'
 import { EmptyState } from '@/components/ui/empty-state'
@@ -55,6 +56,12 @@ import { QUEUE_SORTS } from './sort'
 
 export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Print queue' }
+
+/**
+ * Progress, spool levels and other people's requests change under an open
+ * tab; this keeps them current. As often as the dashboard's printer cards.
+ */
+const QUEUE_REFRESH_MS = 20_000
 
 const FILTERS: { key: string; label: string; status?: PrintRequestStatus[] }[] = [
   { key: 'open', label: 'To print', status: ['requested', 'printing'] },
@@ -326,6 +333,7 @@ export default async function QueuePage({
 
   return (
     <>
+      <AutoRefresh intervalMs={QUEUE_REFRESH_MS} />
       <AddRequests
         title="Print queue"
         description={empty ? 'Things people have asked you to print.' : summarise(stats)}
