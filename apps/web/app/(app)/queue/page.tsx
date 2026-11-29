@@ -187,12 +187,17 @@ export default async function QueuePage({
           progress: request.live?.progress ?? null,
         })),
         new Map(spoolman.spools.map((spool) => [spool.id, spool.remainingG])),
-      ).filter((spool) => spool.runsOutAfter != null)
+      )
     : []
   const shortfalls = new Map<string, SpoolShortfall>()
+  // What each spool should have left once a request is done, by request.
+  const spoolAfter = new Map<string, Record<number, number>>()
   for (const spool of forecast) {
     for (const id of spool.shortRequestIds) {
       shortfalls.set(id, { spoolId: spool.spoolId, after: spool.runsOutAfter!, of: spool.prints })
+    }
+    for (const [id, grams] of spool.afterG) {
+      spoolAfter.set(id, { ...spoolAfter.get(id), [spool.spoolId]: grams })
     }
   }
   const manualOrder = open.some((request) => request.position != null)
@@ -251,6 +256,7 @@ export default async function QueuePage({
       request.filename != null &&
       canSendToPrinter(request.filename.split('.').pop() ?? ''),
     shortfall: shortfalls.get(request.id) ?? null,
+    spoolAfter: spoolAfter.get(request.id) ?? {},
     nextOn: nextOn.get(request.id) ?? [],
     dueAt: request.dueAt?.toISOString() ?? null,
     createdAt: request.createdAt.toISOString(),

@@ -135,6 +135,11 @@ describe('spool burn-down', () => {
       prints: 4,
       runsOutAfter: 2,
       shortRequestIds: ['b', 'c'],
+      afterG: new Map([
+        ['a', 50],
+        ['b', -50],
+        ['c', -150],
+      ]),
     })
   })
 
@@ -144,6 +149,10 @@ describe('spool burn-down', () => {
       new Map([[17, 130]]),
     )
     expect(spool).toMatchObject({ neededG: 125, runsOutAfter: null, shortRequestIds: [] })
+    expect([...spool!.afterG]).toEqual([
+      ['running', 105],
+      ['next', 5],
+    ])
   })
 
   it('leaves out what it cannot count', () => {

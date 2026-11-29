@@ -153,6 +153,8 @@ export interface QueueRow {
   sendable: boolean
   /** The spool will not stretch to this one, given everything before it. */
   shortfall: SpoolShortfall | null
+  /** Grams each of its spools should have left once it is done, in queue order; by spool id. */
+  spoolAfter: Record<number, number>
   /** An idle printer could start this one now, with what it has loaded. */
   nextOn: NextHint[]
   /** ISO strings: Dates do not need to survive the round trip, only render. */
@@ -233,6 +235,7 @@ export function describeRequest(request: QueueRow) {
       line.spool?.remainingG != null &&
       line.needed > line.spool.remainingG,
     runsOut: !closed && request.shortfall?.spoolId === line.id,
+    afterG: closed ? null : (request.spoolAfter[line.id] ?? null),
   }))
   return { closed, overdue, named, look, left, totalMin, estimate, neededG, spoolLines }
 }
@@ -721,10 +724,10 @@ export function FilamentLine({
         </span>
       )}
       {verdict && !verdict.loaded && (
-        <span className="inline-flex items-center gap-1 text-[var(--color-danger)]">
-          · {request.missing ? `not loaded: ${request.missing}` : 'not loaded'}
+        <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[var(--color-danger)]">
+          <span>· {request.missing ? `not loaded: ${request.missing}` : 'not loaded'}</span>
           {verdict.instead.length > 0 && (
-            <span className="flex items-center gap-0.5 text-[var(--color-ink-muted)]">
+            <span className="flex items-center gap-0.5 whitespace-nowrap text-[var(--color-ink-muted)]">
               (loaded:
               {verdict.instead.map((slot) => (
                 <SlotDot key={slot.index} slot={slot} />
@@ -743,6 +746,7 @@ export function FilamentLine({
                   slots={load.slots}
                   spoolId={id}
                   label={`Load #${id}`}
+                  className="whitespace-nowrap"
                 />
               ))}
         </span>
@@ -771,7 +775,18 @@ function SpoolNotes({ request }: { request: QueueRow }) {
           ) : (
             `Spool #${line.id}`
           )}
-          {line.spool?.remainingG != null && ` · ${Math.round(line.spool.remainingG)} g left`}
+          {line.afterG != null ? (
+            line.afterG >= 0 ? (
+              ` · ${Math.floor(line.afterG)} g left after this`
+            ) : (
+              <span className="text-[var(--color-danger)]">
+                {' '}
+                · {Math.ceil(-line.afterG)} g short by this one
+              </span>
+            )
+          ) : (
+            line.spool?.remainingG != null && ` · ${Math.round(line.spool.remainingG)} g left`
+          )}
           {line.spool?.archived && ' · archived'}
           {line.short && (
             <span className="text-[var(--color-danger)]">

@@ -133,6 +133,8 @@ export interface SpoolForecast {
   runsOutAfter: number | null
   /** Requests the spool will not stretch to, in queue order. */
   shortRequestIds: string[]
+  /** Grams the spool should have left once each request on it is done; below zero when short. */
+  afterG: Map<string, number>
 }
 
 /**
@@ -175,6 +177,7 @@ export function spoolForecast(
           prints: 0,
           runsOutAfter: null,
           shortRequestIds: [],
+          afterG: new Map(),
           usedG: 0,
         }
         spools.set(spoolId, spool)
@@ -192,6 +195,7 @@ export function spoolForecast(
           if (!spool.shortRequestIds.includes(request.id)) spool.shortRequestIds.push(request.id)
         }
       }
+      spool.afterG.set(request.id, spool.remainingG - spool.usedG)
     }
   }
 
