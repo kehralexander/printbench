@@ -1,3 +1,4 @@
+// @contract worker/model-target
 import { describe, expect, it } from 'vitest'
 import type { StorageAdapter } from '@pb/core'
 import { freePath, pathWithinModel } from './model-target'

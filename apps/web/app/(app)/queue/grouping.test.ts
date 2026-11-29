@@ -1,3 +1,4 @@
+// @contract web/queue-grouping
 import { describe, expect, it } from 'vitest'
 import {
   flattenGroups,

@@ -1,3 +1,4 @@
+// @contract core/request-lines
 import { describe, expect, it } from 'vitest'
 import { formatEstimate, parseEstimate } from './request-lines'
 

@@ -1,3 +1,4 @@
+// @contract core/kx-bridge
 import { describe, expect, it, vi } from 'vitest'
 import { gcodePaints, planSlots, readKxSlots, startOnKxBridge, type GcodePaint } from './kx-bridge'
 import { sendToPrinter, type PrintHostConfig } from './print-hosts'

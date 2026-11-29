@@ -1,3 +1,4 @@
+// @contract core/queue-planning
 import { describe, expect, it } from 'vitest'
 import type { FilamentSlot } from './printer-status'
 import {

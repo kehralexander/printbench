@@ -1,3 +1,4 @@
+// @contract web/slicer-summaries
 import { describe, expect, it } from 'vitest'
 import { buildSlicerFileMeta, scanGcodeBody } from '@pb/core'
 import { plateDetails, slicerSummary } from './slicer-summaries'

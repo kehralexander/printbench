@@ -1,3 +1,4 @@
+// @contract core/gcode-thumbnails
 import { describe, expect, it } from 'vitest'
 import { extractSlicerThumbnails } from './gcode-thumbnails'
 

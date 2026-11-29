@@ -1,3 +1,4 @@
+// @contract core/queue-plan
 import { describe, expect, it } from 'vitest'
 import {
   availableWindows,

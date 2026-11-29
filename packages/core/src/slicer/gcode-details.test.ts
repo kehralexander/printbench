@@ -1,3 +1,4 @@
+// @contract core/gcode-details
 import { describe, expect, it } from 'vitest'
 import { parseGcodeDetails } from './gcode-details'
 

@@ -1,3 +1,4 @@
+// @contract web/model-params
 import { describe, expect, it } from 'vitest'
 import { parseSearchParams } from './params'
 

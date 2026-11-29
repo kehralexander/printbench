@@ -1,3 +1,4 @@
+// @contract core/loaded-filament
 import { describe, expect, it } from 'vitest'
 import { colourDistance, loadedFilament, materialFamily } from './loaded-filament'
 import type { FilamentSlot } from './printer-status'

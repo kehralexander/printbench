@@ -1,3 +1,4 @@
+// @contract core/gcode-body-scan
 import { Readable } from 'node:stream'
 import { describe, expect, it } from 'vitest'
 import { TOOL_CHANGE_LIMIT, scanGcodeBody, scanGcodeBodyStream } from './gcode-body-scan'

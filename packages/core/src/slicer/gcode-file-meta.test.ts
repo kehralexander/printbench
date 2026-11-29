@@ -1,3 +1,4 @@
+// @contract core/gcode-file-meta
 import { describe, expect, it } from 'vitest'
 import { buildSlicerFileMeta } from './gcode-file-meta'
 import { scanGcodeBody } from './gcode-body-scan'

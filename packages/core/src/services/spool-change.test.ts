@@ -1,3 +1,4 @@
+// @contract core/spool-change
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clearSpoolmanCache, type SpoolmanSpool } from '../spoolman/spoolman'
 import { printerMaterial, profileForSpool, readKxSpoolMap } from './kx-bridge-spools'

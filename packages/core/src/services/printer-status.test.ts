@@ -1,3 +1,4 @@
+// @contract core/printer-status
 import { describe, expect, it, vi } from 'vitest'
 import type { PrintHostConfig } from './print-hosts'
 import {

@@ -1,3 +1,4 @@
+// @contract core/gcode-tools
 import { Readable } from 'node:stream'
 import { describe, expect, it } from 'vitest'
 import { readGcodeTools, scanUsedTools, scanUsedToolsStream } from './gcode-tools'

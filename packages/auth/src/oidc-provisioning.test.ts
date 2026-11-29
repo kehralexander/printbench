@@ -1,3 +1,4 @@
+// @contract auth/oidc-provisioning
 import { describe, expect, it } from 'vitest'
 import { groupMappingFromEnv, groupsFromClaims, mapsRoles, ssoVerdict } from './oidc-provisioning'
 

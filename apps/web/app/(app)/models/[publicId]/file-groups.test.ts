@@ -1,3 +1,4 @@
+// @contract web/model-file-groups
 import { describe, expect, it } from 'vitest'
 import { groupFiles, sharedPrefix, splitVariant } from './file-groups'
 

@@ -1,3 +1,4 @@
+// @contract web/printer-project-reading
 import { describe, expect, it } from 'vitest'
 import { MAX_DRIFT_SEC, projectReading } from './project-reading'
 
