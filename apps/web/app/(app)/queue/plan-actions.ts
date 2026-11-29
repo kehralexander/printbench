@@ -7,19 +7,25 @@ import {
   SettingsValidationError,
   assertCan,
   availableWindows,
+  describeFilament,
   getSettings,
   hasSchedule,
   heldForRequester,
   listRequests,
+  listSpoolmanSpools,
   planQueue,
   printerSnapshots,
   reorderRequests,
+  spoolmanEnabled,
   updateSettings,
   type Availability,
+  type FilamentSlot,
   type PlanPrinter,
   type PlanRequest,
   type PlanSummary,
   type QueuePlan,
+  type SpoolmanSpool,
+  type WantedFilament,
 } from '@pb/core'
 import { requireUser } from '@pb/auth'
 import { getDb } from '@pb/db'
@@ -27,6 +33,24 @@ import { audit } from '@/lib/audit'
 
 /** How far ahead the schedule is laid out; a queue longer than this is planned as if always around past it. */
 const HORIZON_MS = 30 * 24 * 60 * 60_000
+
+/** A filament, named the way someone would go and find it. */
+export interface PlanFilament {
+  label: string
+  colorHex: string | null
+}
+
+/** A spool to swap before the print it belongs to. */
+export interface PlanChange {
+  /** ISO: when the print that needs it starts. */
+  at: string
+  printerName: string | null
+  /** 1-based, as printers show it; null when the printer does not report slots. */
+  slot: number | null
+  /** Null when the slot is empty or what is on it is not known. */
+  out: PlanFilament | null
+  in: PlanFilament
+}
 
 export interface PlanRow {
   id: string
@@ -37,6 +61,8 @@ export interface PlanRow {
   end: string | null
   waitMin: number
   swaps: number
+  /** The swaps it needs first, in the order they happen. */
+  changes: PlanChange[]
   late: boolean
   guessed: boolean
   printing: boolean
@@ -76,10 +102,12 @@ export async function previewQueuePlan(): Promise<PlanPreview> {
   try {
     await manager()
     const db = getDb()
-    const [open, printers, { pricing, availability }] = await Promise.all([
+    const [open, printers, { pricing, availability }, spoolman] = await Promise.all([
       listRequests(db, { status: ['requested', 'printing'], limit: 200 }),
       printerSnapshots(db),
       getSettings(db),
+      // Only to name the spools; when Spoolman is down they go by their numbers.
+      spoolmanEnabled() ? listSpoolmanSpools() : null,
     ])
     const now = Date.now()
 
@@ -130,6 +158,7 @@ export async function previewQueuePlan(): Promise<PlanPreview> {
     const proposed = planQueue(queue, machines, options, 'best')
     const current = planQueue(queue, machines, options, 'as-is')
 
+    const spools = new Map(spoolman?.ok ? spoolman.spools.map((spool) => [spool.id, spool]) : [])
     const position = new Map(open.map((request, index) => [request.id, index + 1]))
     const byId = new Map(queue.map((request) => [request.id, request]))
     const side = (plan: QueuePlan): PlanSide => {
@@ -150,6 +179,13 @@ export async function previewQueuePlan(): Promise<PlanPreview> {
             end: step ? iso(step.end) : null,
             waitMin: Math.round(step?.waitMin ?? 0),
             swaps: step?.swaps ?? 0,
+            changes: (step?.changes ?? []).map((change) => ({
+              at: iso(change.at),
+              printerName: change.printerName,
+              slot: change.slot != null ? change.slot + 1 : null,
+              out: change.out ? slotFilament(change.out, spools) : null,
+              in: wantedFilament(change.in, spools),
+            })),
             late: step?.late ?? false,
             guessed: step?.guessed ?? false,
             printing: request.status === 'printing',
@@ -215,6 +251,29 @@ export async function saveAvailability(
     if (error instanceof SettingsValidationError) return { ok: false, error: error.message }
     return { ok: false, error: describe(error, 'Could not save the schedule.') }
   }
+}
+
+/** "#21 Elegoo PLA Galaxy Black": the spool's number first, as it is labelled on the shelf. */
+function spoolLabel(spool: SpoolmanSpool): string {
+  return [`#${spool.id}`, spool.vendor, spool.filamentName ?? spool.material]
+    .filter(Boolean)
+    .join(' ')
+}
+
+function wantedFilament(wanted: WantedFilament, spools: Map<number, SpoolmanSpool>): PlanFilament {
+  const spool = wanted.spoolmanSpoolId != null ? spools.get(wanted.spoolmanSpoolId) : undefined
+  if (spool) return { label: spoolLabel(spool), colorHex: spool.colorHex ?? wanted.colorHex }
+  return { label: describeFilament(wanted), colorHex: wanted.colorHex }
+}
+
+function slotFilament(slot: FilamentSlot, spools: Map<number, SpoolmanSpool>): PlanFilament {
+  const spool = slot.spoolmanSpoolId != null ? spools.get(slot.spoolmanSpoolId) : undefined
+  if (spool) return { label: spoolLabel(spool), colorHex: spool.colorHex ?? slot.colorHex ?? null }
+  const label =
+    slot.spoolmanSpoolId != null
+      ? `spool #${slot.spoolmanSpoolId}`
+      : slot.name || [slot.material, slot.colorHex].filter(Boolean).join(' ') || 'what is loaded'
+  return { label, colorHex: slot.colorHex ?? null }
 }
 
 function iso(ms: number): string {

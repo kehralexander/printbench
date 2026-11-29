@@ -229,6 +229,30 @@ describe('queue plan', () => {
     expect(plan.order).toEqual(['black', 'white'])
   })
 
+  it('says which spool comes off which slot and which goes on', () => {
+    const red = { material: 'PLA', colorHex: null, spoolmanSpoolId: 5 }
+    const plan = planQueue(
+      [
+        request('loaded', { filaments: [{ material: 'PLA', colorHex: null, spoolmanSpoolId: 9 }] }),
+        request('red', { filaments: [red] }),
+      ],
+      [printer({ slots: [slot(0, 9), slot(1, 3)] })],
+      { now: MONDAY, windows: null },
+    )
+    const step = plan.requests.find((r) => r.id === 'red')!
+    // Spool 9 just printed; spool 3 in slot 2 has gone unused longest, so it makes way.
+    expect(step.changes).toEqual([
+      {
+        at: step.start,
+        printerName: 'Kobra',
+        slot: 1,
+        out: expect.objectContaining({ spoolmanSpoolId: 3 }),
+        in: red,
+      },
+    ])
+    expect(plan.requests.find((r) => r.id === 'loaded')!.changes).toEqual([])
+  })
+
   it('counts swaps on a printer that does not report its slots, after its first print', () => {
     const red = { material: 'PLA', colorHex: '#ff0000', spoolmanSpoolId: null }
     const blue = { material: 'PLA', colorHex: '#0000ff', spoolmanSpoolId: null }

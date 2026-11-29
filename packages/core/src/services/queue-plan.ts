@@ -63,6 +63,19 @@ export interface PlanOptions {
   defaultMinutes?: number
 }
 
+/** One spool to take off a printer and the one to put on, before a print can start. */
+export interface PlannedSwap {
+  /** Epoch milliseconds: when the print that needs it starts. */
+  at: number
+  printerName: string | null
+  /** 0-based slot; null for a printer that does not report its slots. */
+  slot: number | null
+  /** What comes off; null when the slot is empty or what is on it is not known. */
+  out: FilamentSlot | null
+  /** What goes on. */
+  in: WantedFilament
+}
+
 export interface PlannedStep {
   id: string
   /** The printer it runs on; the first one when its prints are spread over several. */
@@ -73,6 +86,8 @@ export interface PlannedStep {
   /** Minutes its prints sit done on the bed, holding up the printer's next print. */
   waitMin: number
   swaps: number
+  /** The swaps, in the order they happen. */
+  changes: PlannedSwap[]
   late: boolean
   /** Planned with the default duration. */
   guessed: boolean
@@ -274,12 +289,32 @@ function missingOn(machine: Machine, request: PlanRequest): WantedFilament[] {
   return verdict && !verdict.loaded ? verdict.missing : []
 }
 
-/** Puts it on the printer: loads what is missing over what was used longest ago. Returns the swaps. */
-function mount(machine: Machine, request: PlanRequest, at: number): number {
+/**
+ * Puts it on the printer: loads what is missing over what was used longest
+ * ago. Returns the swaps, each with what comes off and what goes on.
+ */
+function mount(machine: Machine, request: PlanRequest, at: number): PlannedSwap[] {
   const wanted = named(request)
+  const here = [{ printerName: machine.name ?? '', slots: machine.slots }]
+  const missing = missingOn(machine, request)
+  const change = (slot: FilamentSlot | null, filament: WantedFilament): PlannedSwap => ({
+    at,
+    printerName: machine.name,
+    slot: machine.reportsSlots && slot ? slot.index : null,
+    out: slot && slot.loaded ? { ...slot } : null,
+    in: filament,
+  })
+
   if (!machine.reportsSlots) {
     // Not reported: what it has is what the last print used; the first one is unknown.
-    const swaps = machine.slots.length === 0 ? 0 : missingOn(machine, request).length
+    const kept = new Set<number>()
+    for (const filament of wanted) {
+      if (missing.includes(filament)) continue
+      const match = loadedFilament(filament, here)
+      if (match?.loaded) kept.add(match.slot.index)
+    }
+    const spare = machine.slots.filter((slot) => !kept.has(slot.index))
+    const changes = missing.map((filament, index) => change(spare[index] ?? null, filament))
     if (wanted.length > 0) {
       machine.slots = wanted.map((filament, index) => ({
         index,
@@ -290,23 +325,23 @@ function mount(machine: Machine, request: PlanRequest, at: number): number {
         spoolmanSpoolId: filament.spoolmanSpoolId ?? undefined,
       }))
     }
-    return swaps
+    return changes
   }
-  const missing = missingOn(machine, request)
-  const here = [{ printerName: machine.name ?? '', slots: machine.slots }]
   const using = new Set<number>()
   for (const filament of wanted) {
     if (missing.includes(filament)) continue
     const kept = loadedFilament(filament, here)
     if (kept?.loaded) using.add(kept.slot.index)
   }
+  const changes: PlannedSwap[] = []
   for (const filament of missing) {
     const slot = machine.slots
       .filter((candidate) => !using.has(candidate.index))
       .sort(
         (a, b) => (machine.lastUsed.get(a.index) ?? -1) - (machine.lastUsed.get(b.index) ?? -1),
       )[0]
-    if (!slot) break
+    changes.push(change(slot ?? null, filament))
+    if (!slot) continue
     slot.loaded = true
     slot.material = filament.material ?? undefined
     slot.colorHex = filament.colorHex ?? undefined
@@ -315,7 +350,7 @@ function mount(machine: Machine, request: PlanRequest, at: number): number {
     using.add(slot.index)
   }
   for (const index of using) machine.lastUsed.set(index, at)
-  return missing.length
+  return changes
 }
 
 /** The printer someone can get to first, and when. */
@@ -367,6 +402,7 @@ function simulate(
       end: runningEnds.get(request.id) ?? now,
       waitMin: 0,
       swaps: 0,
+      changes: [],
       late: false,
       guessed: request.runningMin == null,
     })
@@ -397,7 +433,8 @@ function simulate(
       const before = steps.get(machine.lastPrint.id)
       if (before) before.waitMin += machine.lastPrint.waitMin
     }
-    const swapped = mount(machine, choice, start)
+    const changes = mount(machine, choice, start)
+    const swapped = changes.length
     const end = start + (choice.minutesEach ?? defaultMinutes) * MIN
     machine.freeAt = end
     machine.lastPrint = { id: choice.id, waitMin: (nextAvailable(windows, end) - end) / MIN }
@@ -408,6 +445,7 @@ function simulate(
     if (step) {
       step.end = Math.max(step.end, end)
       step.swaps += swapped
+      step.changes.push(...changes)
     } else {
       steps.set(choice.id, {
         id: choice.id,
@@ -416,6 +454,7 @@ function simulate(
         end,
         waitMin: 0,
         swaps: swapped,
+        changes,
         late: false,
         guessed: choice.minutesEach == null,
       })
