@@ -96,7 +96,7 @@ export function PlanQueue() {
           description={
             editing
               ? undefined
-              : 'An order that meets due dates, has prints finish while someone is around to clear the bed, and needs fewer spool swaps.'
+              : 'An order that meets due dates, keeps printers from standing finished until someone is around, and needs fewer spool swaps. Each printer takes the first request it has loaded, so the order is scored the way the printers will run it.'
           }
         >
           {editing && preview ? (
@@ -183,8 +183,8 @@ function Comparison({ current, proposed }: { current: PlanSide; proposed: PlanSi
       better: compare(time(proposed.summary.finishAt), time(current.summary.finishAt), 15 * 60_000),
     },
     {
-      label: 'Done, waiting on the bed',
-      hint: 'Time finished prints sit until someone is around to clear them',
+      label: 'Printers held up',
+      hint: 'Time printers stand finished, waiting for someone to clear the bed, while there is more to print',
       now: formatEstimate(current.summary.waitMin),
       plan: formatEstimate(proposed.summary.waitMin),
       better: compare(proposed.summary.waitMin, current.summary.waitMin, 15),
@@ -291,7 +291,7 @@ function PlanList({ side }: { side: PlanSide }) {
                 ) : null}
                 {row.waitMin >= 30 && (
                   <span className="text-[var(--color-warning)]">
-                    sits done {formatEstimate(row.waitMin)}
+                    holds its printer up {formatEstimate(row.waitMin)}
                   </span>
                 )}
                 {row.swaps > 0 && (

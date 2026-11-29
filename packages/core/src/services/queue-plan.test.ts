@@ -139,9 +139,12 @@ describe('queue plan', () => {
     expect(asIs.order).toEqual(['short', 'long'])
     expect(plan.summary.finishAt).toBe(MONDAY + 33 * H)
     expect(asIs.summary.finishAt).toBe(MONDAY + 41.5 * H)
+    // The short one held the printer up all night; the last print holds nothing up.
+    expect(asIs.summary.waitMin).toBe(510)
+    expect(plan.summary.waitMin).toBe(0)
   })
 
-  it('prints what is loaded before what needs a swap', () => {
+  it('prints what is loaded before what needs a swap, whatever the order', () => {
     const plan = planQueue(
       [
         request('needs-red', {
@@ -152,7 +155,9 @@ describe('queue plan', () => {
       [printer({ slots: [slot(0, 9)] })],
       { now: MONDAY, windows: null },
     )
-    expect(plan.order).toEqual(['loaded', 'needs-red'])
+    // The printer takes what it has loaded first anyway, so the order stays.
+    expect(plan.order).toEqual(['needs-red', 'loaded'])
+    expect(plan.requests.find((r) => r.id === 'loaded')!.start).toBe(MONDAY)
     expect(plan.summary.swaps).toBe(1)
   })
 
@@ -202,5 +207,72 @@ describe('queue plan', () => {
       windows: null,
     })
     expect(plan.summary).toMatchObject({ guessed: 1, finishAt: MONDAY + H })
+  })
+
+  it('scores the current order the way the printers would run it', () => {
+    // Each printer takes the first request it has loaded, so this order needs no swaps.
+    const printers = [
+      printer({ id: 'a', name: 'A', slots: [slot(0, 1)] }),
+      printer({ id: 'b', name: 'B', slots: [slot(0, 2)], freeAt: MONDAY + 60_000 }),
+    ]
+    const queue = [
+      request('black', { filaments: [{ material: 'PLA', colorHex: null, spoolmanSpoolId: 2 }] }),
+      request('white', { filaments: [{ material: 'PLA', colorHex: null, spoolmanSpoolId: 1 }] }),
+    ]
+    const asIs = planQueue(queue, printers, { now: MONDAY, windows: null }, 'as-is')
+    expect(asIs.summary.swaps).toBe(0)
+    expect(asIs.requests.map((r) => `${r.id}@${r.printerName}`)).toEqual(['black@B', 'white@A'])
+
+    // Nothing to gain, so the plan leaves it alone.
+    const plan = planQueue(queue, printers, { now: MONDAY, windows: null })
+    expect(plan.order).toEqual(['black', 'white'])
+  })
+
+  it('counts swaps on a printer that does not report its slots, after its first print', () => {
+    const red = { material: 'PLA', colorHex: '#ff0000', spoolmanSpoolId: null }
+    const blue = { material: 'PLA', colorHex: '#0000ff', spoolmanSpoolId: null }
+    const plan = planQueue(
+      [
+        request('red-1', { filaments: [red] }),
+        request('blue', { filaments: [blue] }),
+        request('red-2', { filaments: [red] }),
+      ],
+      [printer({ slots: [] })],
+      { now: MONDAY, windows: null },
+    )
+    // Reds together: one swap to blue, instead of two.
+    expect(plan.order).toEqual(['red-1', 'red-2', 'blue'])
+    expect(plan.summary.swaps).toBe(1)
+  })
+
+  it('uses both printers for one request with several copies', () => {
+    const plan = planQueue(
+      [request('many', { left: 4, minutesEach: 60 })],
+      [printer({ id: '1', name: 'One' }), printer({ id: '2', name: 'Two' })],
+      { now: MONDAY, windows: null },
+    )
+    expect(plan.summary.finishAt).toBe(MONDAY + 2 * H)
+  })
+
+  it('sends a multi-colour print to the printer that holds its colours', () => {
+    const colours = [1, 2, 3].map((spoolmanSpoolId) => ({
+      material: 'PLA',
+      colorHex: null,
+      spoolmanSpoolId,
+    }))
+    const plan = planQueue(
+      [request('four-colour', { filaments: colours })],
+      [
+        printer({ id: '1', name: 'Single', slots: [] }),
+        printer({
+          id: '2',
+          name: 'ACE',
+          slots: [slot(0, 1), slot(1, 2), slot(2, 3), slot(3, 4)],
+          freeAt: MONDAY + H,
+        }),
+      ],
+      { now: MONDAY, windows: null },
+    )
+    expect(plan.requests[0]).toMatchObject({ printerName: 'ACE', swaps: 0, start: MONDAY + H })
   })
 })

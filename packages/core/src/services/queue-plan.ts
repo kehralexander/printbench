@@ -5,20 +5,23 @@ import type { FilamentSlot } from './printer-status'
 /**
  * Proposes an order for the open queue.
  *
- * Simulates the printers working through it, print by print: a printer that
- * finishes waits until someone is around to clear the bed, and only then
- * starts the next one. At each start it picks, from what is left, the print
- * that does best on — in rough order of weight —
+ * Applying a plan stores an order and nothing else — not which printer gets
+ * what. So every order, the current one and each candidate, is scored the
+ * same way: by simulating how the queue actually runs in that order. A
+ * printer that finishes waits until someone is around to clear the bed; then
+ * it takes the first request in the queue it has the filament loaded for,
+ * or the head of the queue (with a spool swap) when it has none — the same
+ * rule the queue's "next up" hints follow.
  *
- *   1. due dates: a request close to (or past) its due date goes first;
- *   2. finishing while someone is around: a print that would sit done on the
- *      bed all night loses to one that runs through the night;
- *   3. fewer spool swaps: what the printer has loaded beats what it has not;
- *   4. priority, then age, then where it already was in the queue.
+ * Candidates come from a greedy pass that, at each start, picks what does
+ * best on due dates, finishing while someone is around, spool swaps and
+ * priority; from the current order; and from plain urgency order. The
+ * cheapest is then improved by moving single requests to the place they do
+ * best, while that helps and within a time budget. Ties go
+ * to the current order, so planning a queue that is fine changes nothing.
  *
- * The same simulation run over the current order gives the numbers to
- * compare the proposal against. A plain function over what the page already
- * has, so it costs no reads and is easy to test.
+ * A plain function over what the page already has, so it costs no reads and
+ * is easy to test.
  */
 
 export interface PlanRequest {
@@ -62,11 +65,12 @@ export interface PlanOptions {
 
 export interface PlannedStep {
   id: string
+  /** The printer it runs on; the first one when its prints are spread over several. */
   printerName: string | null
   /** Epoch milliseconds: its first print starts, its last ends. */
   start: number
   end: number
-  /** Minutes its prints sit done on the bed before someone is around. */
+  /** Minutes its prints sit done on the bed, holding up the printer's next print. */
   waitMin: number
   swaps: number
   late: boolean
@@ -77,7 +81,11 @@ export interface PlannedStep {
 export interface PlanSummary {
   /** When the last print ends. */
   finishAt: number | null
-  /** Minutes prints sit done on a bed, in all, before someone is around to clear it. */
+  /**
+   * Minutes printers stand finished, in all, waiting for someone to clear the
+   * bed while there is more to print. A printer's last print does not count:
+   * it holds nothing up.
+   */
   waitMin: number
   swaps: number
   late: number
@@ -86,7 +94,7 @@ export interface PlanSummary {
 }
 
 export interface QueuePlan {
-  /** Open requests in the proposed order: on a printer first, held ones last. */
+  /** Open requests in order: on a printer first, held ones last. */
   order: string[]
   requests: PlannedStep[]
   summary: PlanSummary
@@ -95,19 +103,22 @@ export interface QueuePlan {
 const DEFAULT_MINUTES = 60
 const MIN = 60_000
 
-/** Weights, in minutes of bed waiting each is worth. */
+/* Costs, in minutes of a print sitting done on a bed. */
 const SWAP_COST = 45
-const PRIORITY_COST = { high: -240, normal: 0, low: 240 } as const
-const SAME_REQUEST_BONUS = 15
+const LATE_COST = 100_000
+const LATE_PER_MIN = 10
+/** Per minute a request waits to be done: sooner is better, more so for higher priority. */
+const DONE_WEIGHT = { high: 0.05, normal: 0.02, low: 0.01 } as const
+/** The greedy pass: how hard a due date within two days pulls. */
 const DUE_HORIZON_MIN = 2 * 24 * 60
-const LATE_BONUS = 3000
-const AGE_PER_DAY = 4
-const AGE_CAP_DAYS = 30
-const ORDER_COST = 1
+const PRIORITY_PULL = { high: -240, normal: 0, low: 240 } as const
+/** How long improving a proposal may take: orders tried, and wall-clock time. */
+const IMPROVE_MAX_TRIES = 3000
+const IMPROVE_MAX_MS = 400
 
 /**
- * `best` picks freely by the weights above; `as-is` takes the queue in the
- * order given, which is how the current order is scored.
+ * `best` proposes an order; `as-is` simulates the queue in the order given,
+ * which is how the current order is scored.
  */
 export function planQueue(
   queue: PlanRequest[],
@@ -115,40 +126,245 @@ export function planQueue(
   options: PlanOptions,
   mode: 'best' | 'as-is' = 'best',
 ): QueuePlan {
-  const { now, windows } = options
-  const defaultMinutes = options.defaultMinutes ?? DEFAULT_MINUTES
   const running = queue.filter((request) => request.status === 'printing')
   const held = queue.filter((request) => request.status === 'requested' && request.held)
+  const waiting = queue.filter((request) => request.status === 'requested' && !request.held)
 
+  const finish = (order: PlanRequest[]): QueuePlan => {
+    const plan = simulate([...running, ...order], queue, printers, options)
+    const ids = [...running, ...order, ...held].map((request) => request.id)
+    const steps = new Map(plan.steps.map((step) => [step.id, step]))
+    return {
+      order: ids,
+      requests: ids.flatMap((id) => steps.get(id) ?? []),
+      summary: plan.summary,
+    }
+  }
+  if (mode === 'as-is' || waiting.length < 2) return finish(waiting)
+
+  const cost = (order: PlanRequest[]) =>
+    simulate([...running, ...order], queue, printers, options).cost
+
+  // The current order first, so a tie keeps it.
+  const candidates = [
+    waiting,
+    greedyOrder(running, waiting, queue, printers, options),
+    [...waiting].sort(
+      (a, b) =>
+        PRIORITY_PULL[a.priority] - PRIORITY_PULL[b.priority] ||
+        (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity) ||
+        a.createdAt - b.createdAt,
+    ),
+  ]
+  let best = candidates[0]!
+  let bestCost = cost(best)
+  for (const candidate of candidates.slice(1)) {
+    const candidateCost = cost(candidate)
+    if (candidateCost < bestCost) {
+      best = candidate
+      bestCost = candidateCost
+    }
+  }
+
+  // Then move single requests to wherever they do better, while that helps.
+  best = improve(best, bestCost, cost)
+  return finish(best)
+}
+
+/**
+ * Local search: takes each request out and tries it at every other place,
+ * keeping the first move that lowers the cost, until a full round finds none
+ * or the budget runs out.
+ */
+function improve(
+  start: PlanRequest[],
+  startCost: number,
+  cost: (order: PlanRequest[]) => number,
+): PlanRequest[] {
+  let best = start
+  let bestCost = startCost
+  let tries = 0
+  const deadline = Date.now() + IMPROVE_MAX_MS
+  const spent = () => tries >= IMPROVE_MAX_TRIES || Date.now() > deadline
+  let improved = true
+  while (improved && !spent()) {
+    improved = false
+    for (let from = 0; from < best.length && !spent(); from++) {
+      for (let to = 0; to < best.length && !spent(); to++) {
+        if (to === from) continue
+        const trial = [...best]
+        const [moved] = trial.splice(from, 1)
+        trial.splice(to, 0, moved!)
+        tries++
+        const trialCost = cost(trial)
+        if (trialCost < bestCost) {
+          best = trial
+          bestCost = trialCost
+          improved = true
+          break
+        }
+      }
+    }
+  }
+  return best
+}
+
+/* ------------------------------------------------------------------ *
+ * The printers, as the simulation sees them
+ * ------------------------------------------------------------------ */
+
+interface Machine {
+  name: string | null
+  /** Whether the printer says what it has loaded; one that does not takes the head of the queue. */
+  reportsSlots: boolean
+  /** What is loaded: reported, or — for one that does not say — what its last print used. */
+  slots: FilamentSlot[]
+  /** Colours it holds at once. */
+  capacity: number
+  lastUsed: Map<number, number>
+  freeAt: number
+  /** Its last print, and how long that sits done: it only counts once another print follows. */
+  lastPrint: { id: string; waitMin: number } | null
+}
+
+function machinesFor(
+  queue: PlanRequest[],
+  printers: PlanPrinter[],
+  now: number,
+): { machines: Machine[]; runningEnds: Map<string, number> } {
   // Nothing watched: plan as if there were one printer, free now.
-  const machines = (
+  const machines: Machine[] = (
     printers.length > 0 ? printers : [{ id: '', name: '', slots: [], freeAt: now }]
   ).map((printer) => ({
     name: printer.name || null,
+    reportsSlots: printer.slots.length > 0,
     slots: printer.slots.map((slot) => ({ ...slot })),
-    lastUsed: new Map<number, number>(),
+    capacity: Math.max(1, printer.slots.length),
+    lastUsed: new Map(),
     freeAt: Math.max(printer.freeAt, now),
-    lastRequest: null as string | null,
+    lastPrint: null,
   }))
-  const capacity = (machine: (typeof machines)[number]) => Math.max(1, machine.slots.length)
-
-  const planned = new Map<string, PlannedStep>()
-  let waitMin = 0
-  let swapTotal = 0
-
-  // What is running occupies its printer; a printer the request names is busy until then.
-  for (const request of running) {
-    const machine = machines.find((m) => m.name != null && m.name === request.printerName)
+  // What is running keeps its printer busy until it ends.
+  const runningEnds = new Map<string, number>()
+  for (const request of queue.filter((r) => r.status === 'printing')) {
     const end = now + Math.max(0, request.runningMin ?? 0) * MIN
-    if (machine) {
-      machine.freeAt = Math.max(machine.freeAt, end)
-      machine.lastRequest = request.id
+    runningEnds.set(request.id, end)
+    const machine = machines.find((m) => m.name != null && m.name === request.printerName)
+    if (machine) machine.freeAt = Math.max(machine.freeAt, end)
+  }
+  return { machines, runningEnds }
+}
+
+function named(request: PlanRequest): WantedFilament[] {
+  return request.filaments.filter(namesFilament)
+}
+
+/** Whether a printer can take it: enough slots, unless no printer has enough. */
+function fits(machine: Machine, request: PlanRequest, widest: number): boolean {
+  const colours = named(request).length
+  return colours <= machine.capacity || colours > widest
+}
+
+/** The filaments it needs that the printer does not have loaded. */
+function missingOn(machine: Machine, request: PlanRequest): WantedFilament[] {
+  if (machine.slots.length === 0) return []
+  const verdict = loadedFilament(request.filaments, [
+    { printerName: machine.name ?? '', slots: machine.slots },
+  ])
+  return verdict && !verdict.loaded ? verdict.missing : []
+}
+
+/** Puts it on the printer: loads what is missing over what was used longest ago. Returns the swaps. */
+function mount(machine: Machine, request: PlanRequest, at: number): number {
+  const wanted = named(request)
+  if (!machine.reportsSlots) {
+    // Not reported: what it has is what the last print used; the first one is unknown.
+    const swaps = machine.slots.length === 0 ? 0 : missingOn(machine, request).length
+    if (wanted.length > 0) {
+      machine.slots = wanted.map((filament, index) => ({
+        index,
+        loaded: true,
+        active: false,
+        material: filament.material ?? undefined,
+        colorHex: filament.colorHex ?? undefined,
+        spoolmanSpoolId: filament.spoolmanSpoolId ?? undefined,
+      }))
     }
-    planned.set(request.id, {
+    return swaps
+  }
+  const missing = missingOn(machine, request)
+  const here = [{ printerName: machine.name ?? '', slots: machine.slots }]
+  const using = new Set<number>()
+  for (const filament of wanted) {
+    if (missing.includes(filament)) continue
+    const kept = loadedFilament(filament, here)
+    if (kept?.loaded) using.add(kept.slot.index)
+  }
+  for (const filament of missing) {
+    const slot = machine.slots
+      .filter((candidate) => !using.has(candidate.index))
+      .sort(
+        (a, b) => (machine.lastUsed.get(a.index) ?? -1) - (machine.lastUsed.get(b.index) ?? -1),
+      )[0]
+    if (!slot) break
+    slot.loaded = true
+    slot.material = filament.material ?? undefined
+    slot.colorHex = filament.colorHex ?? undefined
+    slot.spoolmanSpoolId = filament.spoolmanSpoolId ?? undefined
+    slot.name = undefined
+    using.add(slot.index)
+  }
+  for (const index of using) machine.lastUsed.set(index, at)
+  return missing.length
+}
+
+/** The printer someone can get to first, and when. */
+function nextMachine(machines: Machine[], windows: TimeWindow[] | null) {
+  return machines
+    .map((machine) => ({ machine, at: nextAvailable(windows, machine.freeAt) }))
+    .sort((a, b) => a.at - b.at)[0]!
+}
+
+/** Leaves a printer nothing fits on idle until another one moves things on. */
+function idle(machine: Machine, machines: Machine[]): void {
+  machine.freeAt = Math.max(
+    machine.freeAt + 60 * MIN,
+    ...machines.filter((m) => m !== machine).map((m) => m.freeAt),
+  )
+}
+
+/* ------------------------------------------------------------------ *
+ * Running an order
+ * ------------------------------------------------------------------ */
+
+interface Simulation {
+  steps: PlannedStep[]
+  summary: PlanSummary
+  cost: number
+}
+
+/**
+ * The queue run in `order`: each printer, once someone is around, takes the
+ * first request it has loaded, or the head of the queue when it has none.
+ */
+function simulate(
+  order: PlanRequest[],
+  queue: PlanRequest[],
+  printers: PlanPrinter[],
+  options: PlanOptions,
+): Simulation {
+  const { now, windows } = options
+  const defaultMinutes = options.defaultMinutes ?? DEFAULT_MINUTES
+  const { machines, runningEnds } = machinesFor(queue, printers, now)
+  const widest = Math.max(...machines.map((machine) => machine.capacity))
+
+  const steps = new Map<string, PlannedStep>()
+  for (const request of order.filter((r) => r.status === 'printing')) {
+    steps.set(request.id, {
       id: request.id,
       printerName: request.printerName ?? null,
       start: now,
-      end,
+      end: runningEnds.get(request.id) ?? now,
       waitMin: 0,
       swaps: 0,
       late: false,
@@ -156,172 +372,146 @@ export function planQueue(
     })
   }
 
-  // Each print still to start, as a count per request.
-  const pending = new Map<string, number>()
-  const candidates: PlanRequest[] = []
-  for (const request of queue) {
-    if (request.held && request.status === 'requested') continue
-    const toStart = request.status === 'printing' ? request.left - 1 : request.left
-    if (toStart <= 0) continue
-    pending.set(request.id, toStart)
-    candidates.push(request)
-  }
-  const indexOf = new Map(queue.map((request, index) => [request.id, index]))
-  const firstStart: string[] = []
-  const widest = Math.max(...machines.map(capacity))
+  const pending = new Map(order.map((request) => [request.id, toStart(request)]))
+  let waitMin = 0
+  let swaps = 0
+  let stalls = 0
 
-  while (candidates.some((request) => (pending.get(request.id) ?? 0) > 0)) {
-    // The printer someone can get to first.
-    const machine = machines
-      .map((m) => ({ m, at: nextAvailable(windows, m.freeAt) }))
-      .sort((a, b) => a.at - b.at)[0]!
-    const start = machine.at
-    const printer = machine.m
-
-    const open = candidates.filter((request) => (pending.get(request.id) ?? 0) > 0)
-    // A print in more colours than the printer holds goes elsewhere, unless nothing holds it.
-    const fits = (request: PlanRequest) =>
-      request.filaments.filter(namesFilament).length <= capacity(printer) ||
-      request.filaments.filter(namesFilament).length > widest
-    const eligible = open.filter(fits)
-    if (eligible.length === 0) {
-      // Nothing for this printer: it sits until another one moves things on.
-      printer.freeAt = Math.max(
-        printer.freeAt + 60 * MIN,
-        ...machines.filter((m) => m !== printer).map((m) => m.freeAt),
-      )
-      if (machines.length === 1) break
+  while (order.some((request) => (pending.get(request.id) ?? 0) > 0)) {
+    const { machine, at: start } = nextMachine(machines, windows)
+    const open = order.filter(
+      (request) => (pending.get(request.id) ?? 0) > 0 && fits(machine, request, widest),
+    )
+    if (open.length === 0) {
+      if (machines.length === 1 || ++stalls > order.length * machines.length) break
+      idle(machine, machines)
       continue
     }
+    const choice = machine.reportsSlots
+      ? (open.find((request) => missingOn(machine, request).length === 0) ?? open[0]!)
+      : open[0]!
 
-    const choice =
-      mode === 'as-is'
-        ? eligible[0]!
-        : eligible
-            .map((request) => ({ request, score: score(request) }))
-            .sort((a, b) => a.score - b.score)[0]!.request
-
-    function score(request: PlanRequest): number {
-      const minutes = request.minutesEach ?? defaultMinutes
-      const end = start + minutes * MIN
-      const wait = (nextAvailable(windows, end) - end) / MIN
-      const swaps = swapsFor(request).length
-      let due = 0
-      if (request.dueAt != null) {
-        const slack =
-          (request.dueAt - (start + minutes * (pending.get(request.id) ?? 1) * MIN)) / MIN
-        due = slack < 0 ? -LATE_BONUS : -Math.max(0, DUE_HORIZON_MIN - slack) / 2
-      }
-      const ageDays = Math.min(
-        AGE_CAP_DAYS,
-        Math.max(0, (now - request.createdAt) / (24 * 60 * MIN)),
-      )
-      return (
-        wait +
-        SWAP_COST * swaps +
-        due +
-        PRIORITY_COST[request.priority] -
-        AGE_PER_DAY * ageDays -
-        (printer.lastRequest === request.id ? SAME_REQUEST_BONUS : 0) +
-        ORDER_COST * (indexOf.get(request.id) ?? 0)
-      )
+    // The print before this one held the printer up for as long as it sat done.
+    if (machine.lastPrint) {
+      waitMin += machine.lastPrint.waitMin
+      const before = steps.get(machine.lastPrint.id)
+      if (before) before.waitMin += machine.lastPrint.waitMin
     }
+    const swapped = mount(machine, choice, start)
+    const end = start + (choice.minutesEach ?? defaultMinutes) * MIN
+    machine.freeAt = end
+    machine.lastPrint = { id: choice.id, waitMin: (nextAvailable(windows, end) - end) / MIN }
+    pending.set(choice.id, pending.get(choice.id)! - 1)
+    swaps += swapped
 
-    /** The filaments the printer would need loaded for it. */
-    function swapsFor(request: PlanRequest): WantedFilament[] {
-      if (printer.slots.length === 0) return []
-      const verdict = loadedFilament(request.filaments, [
-        { printerName: printer.name ?? '', slots: printer.slots },
-      ])
-      return verdict && !verdict.loaded ? verdict.missing : []
-    }
-
-    // Put it on the printer: load what is missing over what was used longest ago.
-    const missing = swapsFor(choice)
-    if (printer.slots.length > 0) {
-      const here = [{ printerName: printer.name ?? '', slots: printer.slots }]
-      // The slots already holding one of its filaments stay as they are.
-      const using = new Set<number>()
-      for (const wanted of choice.filaments.filter(namesFilament)) {
-        if (missing.includes(wanted)) continue
-        const kept = loadedFilament(wanted, here)
-        if (kept?.loaded) using.add(kept.slot.index)
-      }
-      for (const wanted of missing) {
-        const slot = printer.slots
-          .filter((candidate) => !using.has(candidate.index))
-          .sort(
-            (a, b) => (printer.lastUsed.get(a.index) ?? -1) - (printer.lastUsed.get(b.index) ?? -1),
-          )[0]
-        if (!slot) break
-        slot.loaded = true
-        slot.material = wanted.material ?? undefined
-        slot.colorHex = wanted.colorHex ?? undefined
-        slot.spoolmanSpoolId = wanted.spoolmanSpoolId ?? undefined
-        slot.name = undefined
-        using.add(slot.index)
-      }
-      for (const index of using) printer.lastUsed.set(index, start)
-    }
-
-    const minutes = choice.minutesEach ?? defaultMinutes
-    const end = start + minutes * MIN
-    const wait = (nextAvailable(windows, end) - end) / MIN
-    printer.freeAt = end
-    printer.lastRequest = choice.id
-    pending.set(choice.id, (pending.get(choice.id) ?? 1) - 1)
-    waitMin += wait
-    swapTotal += missing.length
-
-    const entry = planned.get(choice.id)
-    if (!entry) {
-      firstStart.push(choice.id)
-      planned.set(choice.id, {
+    const step = steps.get(choice.id)
+    if (step) {
+      step.end = Math.max(step.end, end)
+      step.swaps += swapped
+    } else {
+      steps.set(choice.id, {
         id: choice.id,
-        printerName: printer.name,
+        printerName: machine.name,
         start,
         end,
-        waitMin: wait,
-        swaps: missing.length,
+        waitMin: 0,
+        swaps: swapped,
         late: false,
         guessed: choice.minutesEach == null,
       })
-    } else {
-      entry.end = Math.max(entry.end, end)
-      entry.waitMin += wait
-      entry.swaps += missing.length
-      if (entry.printerName !== printer.name) entry.printerName = entry.printerName ?? printer.name
     }
   }
 
+  let cost = waitMin + SWAP_COST * swaps
   const byId = new Map(queue.map((request) => [request.id, request]))
-  for (const entry of planned.values()) {
-    const dueAt = byId.get(entry.id)?.dueAt
-    entry.late = dueAt != null && entry.end > dueAt
+  for (const step of steps.values()) {
+    const request = byId.get(step.id)!
+    if (request.dueAt != null && step.end > request.dueAt) {
+      step.late = true
+      cost += LATE_COST + ((step.end - request.dueAt) / MIN) * LATE_PER_MIN
+    }
+    cost += ((step.end - now) / MIN) * DONE_WEIGHT[request.priority]
   }
+  // What could not be placed at all counts as very late.
+  for (const request of order) if (!steps.has(request.id)) cost += LATE_COST
 
-  const order = [
-    ...running.map((request) => request.id),
-    ...firstStart.filter((id) => byId.get(id)?.status !== 'printing'),
-    // Anything the simulation could not place keeps its place, then held ones.
-    ...queue
-      .filter(
-        (request) =>
-          request.status === 'requested' && !request.held && !firstStart.includes(request.id),
-      )
-      .map((request) => request.id),
-    ...held.map((request) => request.id),
-  ]
-  const requests = order.flatMap((id) => planned.get(id) ?? [])
+  const list = [...steps.values()]
   return {
-    order,
-    requests,
+    steps: list,
+    cost,
     summary: {
-      finishAt: requests.length > 0 ? Math.max(...requests.map((request) => request.end)) : null,
+      finishAt: list.length > 0 ? Math.max(...list.map((step) => step.end)) : null,
       waitMin: Math.round(waitMin),
-      swaps: swapTotal,
-      late: requests.filter((request) => request.late).length,
-      guessed: requests.filter((request) => request.guessed).length,
+      swaps,
+      late: list.filter((step) => step.late).length,
+      guessed: list.filter((step) => step.guessed).length,
     },
   }
+}
+
+/** Prints still to start: for one on a printer, the ones after the running print. */
+function toStart(request: PlanRequest): number {
+  return request.status === 'printing' ? request.left - 1 : request.left
+}
+
+/**
+ * A first proposal: at each start, the request that does best on due dates,
+ * finishing while someone is around, spool swaps, priority and age, in the
+ * order the printers start them.
+ */
+function greedyOrder(
+  running: PlanRequest[],
+  waiting: PlanRequest[],
+  queue: PlanRequest[],
+  printers: PlanPrinter[],
+  options: PlanOptions,
+): PlanRequest[] {
+  const { now, windows } = options
+  const defaultMinutes = options.defaultMinutes ?? DEFAULT_MINUTES
+  const { machines } = machinesFor(queue, printers, now)
+  const widest = Math.max(...machines.map((machine) => machine.capacity))
+  const all = [...running, ...waiting]
+  const pending = new Map(all.map((request) => [request.id, toStart(request)]))
+  const position = new Map(waiting.map((request, index) => [request.id, index]))
+  const order: PlanRequest[] = []
+  let stalls = 0
+
+  while (all.some((request) => (pending.get(request.id) ?? 0) > 0)) {
+    const { machine, at: start } = nextMachine(machines, windows)
+    const open = all.filter(
+      (request) => (pending.get(request.id) ?? 0) > 0 && fits(machine, request, widest),
+    )
+    if (open.length === 0) {
+      if (machines.length === 1 || ++stalls > all.length * machines.length) break
+      idle(machine, machines)
+      continue
+    }
+    const score = (request: PlanRequest) => {
+      const minutes = request.minutesEach ?? defaultMinutes
+      const end = start + minutes * MIN
+      let due = 0
+      if (request.dueAt != null) {
+        const slack = (request.dueAt - (start + minutes * pending.get(request.id)! * MIN)) / MIN
+        due = slack < 0 ? -3 * DUE_HORIZON_MIN : -Math.max(0, DUE_HORIZON_MIN - slack) / 2
+      }
+      const ageDays = Math.min(30, Math.max(0, (now - request.createdAt) / (24 * 60 * MIN)))
+      return (
+        (nextAvailable(windows, end) - end) / MIN +
+        SWAP_COST * missingOn(machine, request).length +
+        due +
+        PRIORITY_PULL[request.priority] -
+        4 * ageDays +
+        (position.get(request.id) ?? -1)
+      )
+    }
+    const choice = open
+      .map((request) => ({ request, score: score(request) }))
+      .sort((a, b) => a.score - b.score)[0]!.request
+    mount(machine, choice, start)
+    machine.freeAt = start + (choice.minutesEach ?? defaultMinutes) * MIN
+    pending.set(choice.id, pending.get(choice.id)! - 1)
+    if (choice.status === 'requested' && !order.includes(choice)) order.push(choice)
+  }
+  // Anything it could not place keeps its place after the rest.
+  return [...order, ...waiting.filter((request) => !order.includes(request))]
 }
