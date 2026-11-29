@@ -6,6 +6,12 @@ import {
   validatePricing,
   type PricingSettings,
 } from '../services/pricing'
+import {
+  AvailabilityValidationError,
+  DEFAULT_AVAILABILITY,
+  validateAvailability,
+  type Availability,
+} from '../services/availability'
 
 /**
  * Site-wide settings.
@@ -50,6 +56,8 @@ export interface Settings {
   hidePasswordLogin: boolean
   /** Costs, rates, tiers and invoice details for charging for prints. Off by default. */
   pricing: PricingSettings
+  /** When someone is around to clear a print bed, for planning the queue. */
+  availability: Availability
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -64,6 +72,7 @@ export const DEFAULT_SETTINGS: Settings = {
   logRetentionDays: 14,
   hidePasswordLogin: false,
   pricing: DEFAULT_PRICING,
+  availability: DEFAULT_AVAILABILITY,
 }
 
 export class SettingsValidationError extends Error {
@@ -146,6 +155,17 @@ export function validate<K extends keyof Settings>(key: K, value: unknown): Sett
         return validatePricing(value) as Settings[K]
       } catch (error) {
         if (error instanceof PricingValidationError) {
+          throw new SettingsValidationError(error.message)
+        }
+        throw error
+      }
+    }
+
+    case 'availability': {
+      try {
+        return validateAvailability(value) as Settings[K]
+      } catch (error) {
+        if (error instanceof AvailabilityValidationError) {
           throw new SettingsValidationError(error.message)
         }
         throw error

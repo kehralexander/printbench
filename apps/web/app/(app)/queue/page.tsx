@@ -41,6 +41,7 @@ import { AddRequests } from './add-requests'
 import { GroupControl, type QueueGrouping } from './group-control'
 import { groupRows, partName } from './grouping'
 import { PrintingNow, type PrinterFooter } from './printing-now'
+import { PlanQueue } from './plan-queue'
 import { QueueList } from './queue-list'
 import { ResetOrder } from './reset-order'
 import type {
@@ -376,6 +377,7 @@ export default async function QueuePage({
                 </span>
               )}
               {canRun && manual && manualOrder && filter.key === 'open' && <ResetOrder />}
+              {canRun && manual && filter.key === 'open' && open.length > 1 && <PlanQueue />}
               <GroupControl value={grouping} />
               <UrlSortControl
                 options={QUEUE_SORTS}

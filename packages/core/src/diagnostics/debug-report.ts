@@ -93,7 +93,12 @@ export interface DebugReport {
   queues: DebugQueue[] | null
   problems: Record<string, number>
   /** Pricing as a one-line summary: it holds the seller's name and address. */
-  settings: (Omit<Settings, 'siteName' | 'pricing'> & { pricing: string }) | null
+  settings:
+    | (Omit<Settings, 'siteName' | 'pricing' | 'availability'> & {
+        pricing: string
+        availability: string
+      })
+    | null
   recentErrors: {
     at: string
     level: string
@@ -403,10 +408,12 @@ export async function collectDebugReport(
       'settings',
       async () => {
         // The site name is the one setting that identifies the instance, and
-        // the pricing setting carries the seller's name and address.
-        const { siteName: _name, pricing, ...rest } = await getSettings(db)
+        // the pricing setting carries the seller's name and address. When
+        // someone is home is nobody else's business either: counts only.
+        const { siteName: _name, pricing, availability, ...rest } = await getSettings(db)
         return {
           ...rest,
+          availability: `${availability.weekly.length} weekly windows · ${availability.exceptions.length} exceptions · ${availability.timeZone}`,
           pricing: pricing.enabled
             ? `on · ${pricing.currency} · ${pricing.tiers.length} tiers · tax ${pricing.taxMode}`
             : 'off',
