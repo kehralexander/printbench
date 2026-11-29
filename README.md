@@ -42,7 +42,7 @@ This is a fork of [PrintBench/printbench](https://github.com/PrintBench/printben
 - **A model page built around printing**: a strip of sliced plates to pick and send, mesh files grouped into parts with their variants, and the picture and 3D view in a rail that follows the picked file.
 - **G-code previews**, adding, renaming and deleting files in an existing model, choosing its thumbnail, and a consistent design across every page.
 
-See the [release notes](docs/releases/v0.15.0.md) for the details and upgrade notes.
+See the [release notes](docs/releases/v0.15.1.md) for the details and upgrade notes.
 
 ## Features
 
