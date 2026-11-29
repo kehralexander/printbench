@@ -1,11 +1,14 @@
 'use client'
 import Link from 'next/link'
 import { useState } from 'react'
+import { useRouter } from 'next/navigation'
 import type { Filament, Spool } from '@pb/core'
 import { Disc3, Plus } from 'lucide-react'
 import { PageHeader } from '@/components/shell/page-header'
 import { Badge } from '@/components/ui/badge'
 import { Swatch } from '@/components/ui/swatch'
+import type { CatalogPick } from '@pb/core/filaments'
+import { FilamentTabs } from './tabs'
 import { Button } from '@/components/ui/button'
 import { Card, CardTitle } from '@/components/ui/card'
 import { EmptyState } from '@/components/ui/empty-state'
@@ -52,12 +55,25 @@ export function FilamentLibrary({
   spools,
   filaments,
   canManage,
+  materials: catalogMaterials = [],
+  initialPick = null,
+  initialSizeUuid = null,
 }: {
   spools: Spool[]
   filaments: Filament[]
   canManage: boolean
+  materials?: string[]
+  /** A catalogue colour to start a new spool from ("Add spool" in the catalogue). */
+  initialPick?: CatalogPick | null
+  initialSizeUuid?: string | null
 }) {
-  const [adding, setAdding] = useState(false)
+  const router = useRouter()
+  const [adding, setAdding] = useState(initialPick !== null)
+  function closeForm() {
+    setAdding(false)
+    // Drop `?add=` from the catalogue so a reload does not reopen the form.
+    if (initialPick) router.replace('/filaments')
+  }
   const [query, setQuery] = useState('')
   const [material, setMaterial] = useState('')
   const [location, setLocation] = useState('')
@@ -122,8 +138,17 @@ export function FilamentLibrary({
       >
         {spools.length > 0 && `${spools.filter((s) => !s.archived).length} active spools`}
       </PageHeader>
+      <FilamentTabs active="spools" />
       <div className="space-y-5">
-        {adding && <SpoolForm filaments={filaments} onCancel={() => setAdding(false)} />}
+        {adding && (
+          <SpoolForm
+            filaments={filaments}
+            materials={catalogMaterials}
+            initialPick={initialPick}
+            initialSizeUuid={initialSizeUuid}
+            onCancel={closeForm}
+          />
+        )}
         <ListToolbar
           sort={
             <SortControl

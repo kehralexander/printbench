@@ -2,13 +2,13 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { and, eq } from 'drizzle-orm'
 import { betterAuth } from 'better-auth'
 import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api'
-import { hashPassword, verifyPassword } from 'better-auth/crypto'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
 import { admin } from 'better-auth/plugins/admin'
 import { genericOAuth } from 'better-auth/plugins/generic-oauth'
 import { nextCookies } from 'better-auth/next-js'
-import { recordAudit } from '@pb/core'
+import { DEMO_UNAVAILABLE, isDemoMode, recordAudit } from '@pb/core'
 import { getDb, schema, type Database } from '@pb/db'
+import { hashAccountPassword, verifyAccountPassword } from './password-hash'
 import { ROLES, type Role } from './roles'
 import {
   SSO_NOT_ALLOWED,
@@ -23,7 +23,8 @@ import {
  * better-auth is wrapped so nothing else in the codebase imports it directly.
  * A breaking change upstream is then contained to this file.
  *
- * The worker process must never import this — auth is a web-tier concern.
+ * The worker process must never import this — auth is a web-tier concern. The
+ * one exception is `@pb/auth/password-hash`, which holds no auth instance.
  *
  * Built lazily: constructing it opens a database pool, and Next imports every
  * module during the build, where DATABASE_URL is legitimately absent. Deferring
@@ -35,8 +36,34 @@ export const PASSWORD_MIN_LENGTH = 10
 export const PASSWORD_MAX_LENGTH = 200
 
 /** Keep password encoding compatible with the configured authentication library. */
-export const hashAccountPassword = hashPassword
-export const verifyAccountPassword = verifyPassword
+export { hashAccountPassword, verifyAccountPassword }
+
+/**
+ * Endpoints a demo visitor must not reach on the shared account.
+ *
+ * Changing its password or name, or revoking sessions, locks the next visitor
+ * out or defaces the account for everyone until midnight. Sign-up would let
+ * anyone mint extra accounts; the admin plugin's routes (impersonate, ban,
+ * set-user-password) skip the app's own policy entirely.
+ */
+const DEMO_BLOCKED_PATHS = new Set([
+  '/sign-up/email',
+  '/change-password',
+  '/set-password',
+  '/change-email',
+  '/update-user',
+  '/delete-user',
+  '/revoke-session',
+  '/revoke-sessions',
+  '/revoke-other-sessions',
+  '/request-password-reset',
+  '/forget-password',
+  '/reset-password',
+])
+
+export function demoBlocksAuthPath(path: string): boolean {
+  return isDemoMode() && (DEMO_BLOCKED_PATHS.has(path) || path.startsWith('/admin/'))
+}
 
 export function getAuth(): ReturnType<typeof createAuth> {
   instance ??= createAuth(getDb())
@@ -324,6 +351,13 @@ function buildNativeAuth(database: Database) {
      */
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
+        if (demoBlocksAuthPath(ctx.path)) {
+          throw new APIError('FORBIDDEN', { message: DEMO_UNAVAILABLE })
+        }
+        if (ctx.path === '/sign-up/email') {
+          refusePublicSignUp(ctx.request)
+          return
+        }
         if (ctx.path !== '/sign-out') return
         // After the endpoint runs the session is gone, and with it the name.
         const current = await getSessionFromCtx(ctx).catch(() => null)
@@ -460,6 +494,28 @@ async function syncSsoRole(
     target: { type: 'user', id: user.id, label: user.name },
     detail: { from: typeof user.role === 'string' ? user.role : null, to: verdict.role },
   })
+}
+
+/**
+ * PrintBench is invite-only, but better-auth's email sign-up endpoint is open
+ * to anyone who can reach /api/auth. Without this, a POST to
+ * /api/auth/sign-up/email creates a viewer account on any public instance.
+ *
+ * Accounts are only ever made by first-run setup, an invitation or an admin.
+ * The first two call `auth.api.signUpEmail` from a server action because it
+ * also signs the new person in (nextCookies() sets the cookie). Only a request
+ * that came in through the HTTP router carries `request`, so refusing exactly
+ * those closes the public route and leaves the server-side calls working.
+ *
+ * Not `emailAndPassword.disableSignUp`: better-auth checks that inside the
+ * endpoint itself, so it would refuse those server-side calls too.
+ */
+function refusePublicSignUp(request: Request | undefined): void {
+  if (request) {
+    throw new APIError('FORBIDDEN', {
+      message: 'Accounts are created by invitation. Ask an admin for an invite link.',
+    })
+  }
 }
 
 /** Same header order better-auth is configured with above. */

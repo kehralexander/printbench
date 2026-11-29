@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { ExternalLink, Loader2 } from 'lucide-react'
+import { ChevronLeft, ExternalLink, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { createSlicerLinks } from './print-actions'
@@ -17,26 +17,61 @@ import { createSlicerLinks } from './print-actions'
  * a signature that expires, and a link baked into HTML would be dead by the
  * time someone returned to the tab. The failure would be silent, too — the
  * slicer would just open empty.
+ *
+ * One component serves both placements. On a file row there is exactly one
+ * candidate and it loads straight away; at the top of the model page there are
+ * several, so the panel asks which file first. Splitting that into two
+ * components would duplicate the link-minting and the caveats below it.
  */
 
-interface Props {
-  fileId: string
+export interface SlicerFile {
+  id: string
   filename: string
-  /** Just the icon, for rows where the column says what it is. */
-  iconOnly?: boolean
 }
 
-export function OpenInSlicer({ fileId, filename, iconOnly = false }: Props) {
-  const [links, setLinks] = useState<{ id: string; label: string; url: string; hint: string }[]>([])
+type Props = {
+  label?: string
+  variant?: 'ghost' | 'secondary'
+  /** Hide the label below the sm breakpoint, as the crowded file rows do. */
+  compactLabel?: boolean
+  /** Just the icon, for rows where the column says what it is. */
+  iconOnly?: boolean
+} & (
+  | {
+      /** Files this slicer can open. Empty means the button is not rendered. */
+      files: SlicerFile[]
+      fileId?: never
+      filename?: never
+    }
+  | { files?: never; fileId: string; filename: string }
+)
+
+type Link = { id: string; label: string; url: string; hint: string }
+
+export function OpenInSlicer({
+  label = 'Open in…',
+  variant = 'ghost',
+  compactLabel = false,
+  iconOnly = false,
+  ...target
+}: Props) {
+  const files: SlicerFile[] = target.files ?? [{ id: target.fileId, filename: target.filename }]
+  const [chosen, setChosen] = useState<SlicerFile | null>(null)
+  const [links, setLinks] = useState<Link[]>([])
   const [note, setNote] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  async function load() {
+  if (files.length === 0) return null
+  const only = files.length === 1 ? files[0]! : null
+
+  async function load(file: SlicerFile) {
+    setChosen(file)
     setLoading(true)
     setError(null)
+    setLinks([])
 
-    const result = await createSlicerLinks(fileId)
+    const result = await createSlicerLinks(file.id)
     setLoading(false)
 
     if (!result.ok) {
@@ -62,31 +97,73 @@ export function OpenInSlicer({ fileId, filename, iconOnly = false }: Props) {
   return (
     <Popover
       onOpenChange={(open) => {
+        if (!open) return
         // Fetched every time it opens, because the signature is short-lived.
-        if (open) void load()
+        setError(null)
+        setNote(null)
+        setLinks([])
+        setChosen(null)
+        if (only) void load(only)
       }}
     >
       <PopoverTrigger asChild>
         <Button
-          variant="ghost"
+          variant={variant}
           size={iconOnly ? 'icon' : 'sm'}
           className="shrink-0"
-          title={`Open ${filename} in a slicer`}
-          aria-label={`Open ${filename} in a slicer`}
+          title={only ? `Open ${only.filename} in a slicer` : 'Open a file in a slicer'}
+          aria-label={only ? `Open ${only.filename} in a slicer` : 'Open a file in a slicer'}
         >
           {loading ? <Loader2 className="animate-spin" /> : <ExternalLink />}
-          {!iconOnly && <span className="hidden sm:inline">Open in…</span>}
+          {!iconOnly && (
+            <span className={compactLabel ? 'hidden sm:inline' : undefined}>{label}</span>
+          )}
         </Button>
       </PopoverTrigger>
 
-      <PopoverContent className="w-64 p-1">
+      <PopoverContent className="w-72 p-1">
+        {/* Several candidates and none picked yet: choose the file first. */}
+        {!only && !chosen && (
+          <>
+            <p className="px-3 py-2 text-xs text-[var(--color-ink-faint)]">Which file?</p>
+            <div className="max-h-64 overflow-y-auto">
+              {files.map((file) => (
+                <button
+                  key={file.id}
+                  type="button"
+                  onClick={() => void load(file)}
+                  className="block w-full truncate rounded-[var(--radius-control)] px-3 py-2 text-left text-sm hover:bg-[var(--color-surface-2)]"
+                  title={file.filename}
+                >
+                  {file.filename}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+
+        {!only && chosen && (
+          <button
+            type="button"
+            onClick={() => {
+              setChosen(null)
+              setLinks([])
+              setError(null)
+            }}
+            className="flex w-full items-center gap-1 rounded-[var(--radius-control)] px-3 py-2 text-left text-xs text-[var(--color-ink-muted)] hover:bg-[var(--color-surface-2)]"
+          >
+            <ChevronLeft className="size-3.5" />
+            <span className="truncate">{chosen.filename}</span>
+          </button>
+        )}
+
         {error && <p className="p-3 text-xs text-[var(--color-danger)]">{error}</p>}
 
         {loading && !error && (
           <p className="p-3 text-xs text-[var(--color-ink-muted)]">Preparing links…</p>
         )}
 
-        {!loading && !error && links.length === 0 && (
+        {(only || chosen) && !loading && !error && links.length === 0 && (
           <p className="p-3 text-xs text-[var(--color-ink-muted)]">No slicer opens this format.</p>
         )}
 

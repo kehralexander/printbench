@@ -3,12 +3,12 @@
 import { and, eq } from 'drizzle-orm'
 import { revalidatePath } from 'next/cache'
 import {
-  DeleteError,
-  PolicyError,
   assertCan,
   createStorageAdapter,
+  DeleteError,
   deleteModelFile,
-  libraryLocationFromRow,
+  PolicyError,
+  resolveLibraryLocation,
 } from '@pb/core'
 import { requireUser } from '@pb/auth'
 import { getDb, schema } from '@pb/db'
@@ -42,7 +42,7 @@ export async function deleteFile(publicId: string, fileId: string): Promise<Resu
 
     const { bytesFreed } = await deleteModelFile(
       db,
-      createStorageAdapter(libraryLocationFromRow(found.library)),
+      createStorageAdapter(await resolveLibraryLocation(db, found.library)),
       { model: found.model, file: found.file },
     )
 

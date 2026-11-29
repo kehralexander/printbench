@@ -20,7 +20,8 @@ import {
   readGcodeMetadata,
   storedSlicerMeta,
 } from './slicer-metadata-service'
-import { createStorageAdapter, libraryLocationFromRow } from '../storage/factory'
+import { createStorageAdapter } from '../storage/factory'
+import { resolveLibraryLocation } from './s3-connection-service'
 import { getRequest, type PrintRequest } from './request-service'
 
 /**
@@ -981,7 +982,7 @@ export async function modelPriceEstimate(
       const metadata =
         storedSlicerMeta(file) ??
         (await readGcodeMetadata(
-          createStorageAdapter(libraryLocationFromRow(file.library)),
+          createStorageAdapter(await resolveLibraryLocation(db, file.library)),
           file.model.isFileModel ? file.model.path : `${file.model.path}/${file.filename}`,
           file.size,
         ))

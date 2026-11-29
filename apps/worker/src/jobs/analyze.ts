@@ -4,7 +4,7 @@ import { getDb, schema } from '@pb/db'
 import {
   createStorageAdapter,
   getPreviewStore,
-  libraryLocationFromRow,
+  resolveLibraryLocation,
   previewKey,
   applyEmbeddedModelMetadata,
   isEmbeddedMetadataSource,
@@ -14,6 +14,7 @@ import {
   readSlicerFileMeta,
   readSlicerThumbnails,
   SLICER_META_VERSION,
+  isDemoMode,
   type StorageAdapter,
   type EmbeddedModelMetadata,
 } from '@pb/core'
@@ -81,7 +82,7 @@ async function loadFile(fileId: string): Promise<FileContext | null> {
   return {
     file: row.file,
     model: row.model,
-    storage: createStorageAdapter(libraryLocationFromRow(row.library)),
+    storage: createStorageAdapter(await resolveLibraryLocation(getDb(), row.library)),
     relativePath,
   }
 }
@@ -118,7 +119,8 @@ export async function handleFileAnalyze(
       }
       const internalId = metadata.sourceIdentifiers?.['MakerWorld internal design ID']
       let source: Awaited<ReturnType<typeof fetchMakerWorldProjectMetadata>> | undefined
-      if (internalId) {
+      // The demo makes no outbound calls on a visitor's behalf, even to a fixed host.
+      if (internalId && !isDemoMode()) {
         try {
           source = await fetchMakerWorldProjectMetadata(internalId)
           metadata = {

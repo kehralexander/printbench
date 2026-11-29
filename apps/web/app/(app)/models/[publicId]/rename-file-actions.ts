@@ -3,12 +3,12 @@
 import { and, eq } from 'drizzle-orm'
 import { revalidatePath } from 'next/cache'
 import {
-  FileRenameError,
-  PolicyError,
   assertCan,
   createStorageAdapter,
-  libraryLocationFromRow,
+  FileRenameError,
+  PolicyError,
   renameModelFile,
+  resolveLibraryLocation,
 } from '@pb/core'
 import { requireUser } from '@pb/auth'
 import { getDb, schema } from '@pb/db'
@@ -44,7 +44,7 @@ export async function renameFile(publicId: string, fileId: string, name: string)
 
     const { filename } = await renameModelFile(
       db,
-      createStorageAdapter(libraryLocationFromRow(found.library)),
+      createStorageAdapter(await resolveLibraryLocation(db, found.library)),
       { model: found.model, file: found.file },
       name,
     )

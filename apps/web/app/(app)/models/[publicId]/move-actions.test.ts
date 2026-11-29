@@ -1,3 +1,5 @@
+// @covers MOVE-001
+// @bug d49cf93
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
@@ -19,7 +21,7 @@ vi.mock('@pb/core', () => ({
   PolicyError: class PolicyError extends Error {},
   assertCan: vi.fn(),
   assertMoveAllowed: mocks.assertMoveAllowed,
-  libraryLocationFromRow: (row: unknown) => row,
+  resolveLibraryLocation: async (_db: unknown, row: unknown) => row,
   createStorageAdapter: (location: unknown) => location,
 }))
 vi.mock('@pb/db', async (importOriginal) => {

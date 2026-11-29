@@ -175,7 +175,7 @@ export function ModelEditor({ publicId, initial, canEdit }: ModelEditorProps) {
 
       <DialogContent
         title="Edit model"
-        description="Name, notes, creator, licence, links and tags."
+        description="Name, description, creator, licence, links and tags."
         size="lg"
         hideClose={saving}
         onEscapeKeyDown={(event) => {
@@ -190,7 +190,9 @@ export function ModelEditor({ publicId, initial, canEdit }: ModelEditorProps) {
             <Input value={name} onChange={(event) => setName(event.target.value)} />
           </Field>
 
-          <Field label="Notes" htmlFor="model-notes">
+          {/* The model's description. Named so since notes became a separate,
+              dated log of their own; the column stays `notes`. */}
+          <Field label="Description" htmlFor="model-notes">
             <Textarea
               id="model-notes"
               value={notes}

@@ -4,21 +4,56 @@
 # Debian slim rather than Alpine — sharp's prebuilt binaries are glibc-linked,
 # and fighting musl to save a few MB is a false economy.
 
+FROM golang:1.26.11-alpine AS go-toolchain
+
+FROM node:26-slim AS node-base
+# npm 11.21.3 bundles the patched Undici 6.29.1 used by node-gyp.
+RUN npm install --global --no-audit --no-fund npm@11.21.3 && npm cache clean --force
+
 # ---- deps ------------------------------------------------------------------
-FROM node:26-slim AS deps
+FROM node-base AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY apps/web/package.json apps/web/
 COPY apps/worker/package.json apps/worker/
+COPY apps/clipper/package.json apps/clipper/
 COPY packages/db/package.json packages/db/
 COPY packages/core/package.json packages/core/
 COPY packages/mesh/package.json packages/mesh/
 COPY packages/jobs/package.json packages/jobs/
 COPY packages/auth/package.json packages/auth/
+COPY packages/filament-catalog/package.json packages/filament-catalog/
 RUN --mount=type=cache,target=/root/.npm npm ci
 
+# tsx and development tools bring their own esbuild versions. Rebuild each
+# one with the patched Go standard library and keep the JS wrapper versions.
+RUN --mount=type=bind,from=go-toolchain,source=/usr/local/go,target=/usr/local/go \
+    --mount=type=bind,from=go-toolchain,source=/etc/ssl/certs/ca-certificates.crt,target=/tmp/go-ca-certificates.crt \
+    --mount=type=cache,target=/root/.cache/go-build \
+    --mount=type=cache,target=/root/go/pkg/mod <<'SH'
+set -eu
+export PATH="/usr/local/go/bin:$PATH" GOTOOLCHAIN=local CGO_ENABLED=0
+export SSL_CERT_FILE=/tmp/go-ca-certificates.crt
+build_dir=$(mktemp -d)
+trap 'rm -rf "$build_dir"' EXIT
+
+# npm installs both a CLI and a platform-specific binary beneath node_modules.
+find node_modules -type f -path '*/bin/esbuild' -exec sh -ec '
+  build_dir=$1
+  shift
+  for binary do
+    version=$("$binary" --version)
+    rebuilt="$build_dir/$version/esbuild"
+    if [ ! -x "$rebuilt" ]; then
+      GOBIN="$build_dir/$version" go install -trimpath -ldflags="-s -w" "github.com/evanw/esbuild/cmd/esbuild@v$version"
+    fi
+    install -m 0755 "$rebuilt" "$binary"
+  done
+' sh "$build_dir" {} +
+SH
+
 # ---- build -----------------------------------------------------------------
-FROM node:26-slim AS build
+FROM node-base AS build
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 # The whole installed tree, not just the root node_modules: npm keeps some
@@ -28,7 +63,7 @@ COPY . .
 RUN npm run build -w @pb/web
 
 # ---- runtime ---------------------------------------------------------------
-FROM node:26-slim AS runtime
+FROM node-base AS runtime
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1
 RUN apt-get update \

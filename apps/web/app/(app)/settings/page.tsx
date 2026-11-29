@@ -1,6 +1,11 @@
 import { requireUser } from '@pb/auth'
+import { isDemoMode } from '@pb/core'
 import { can } from '@pb/core/policy'
 import { PageHeader } from '@/components/shell/page-header'
+import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { getDb } from '@pb/db'
+import { listClipperTokens } from '@/lib/clipper-tokens'
+import { ClipperSettings } from './clipper-settings'
 import { PasswordForm } from './password-form'
 import { readMakerWorldCookieStatus } from './makerworld-actions'
 import { MakerWorldConnectionForm } from './makerworld-connection-form'
@@ -12,13 +17,39 @@ export const metadata = { title: 'Account settings' }
 
 export default async function AccountSettingsPage() {
   const user = await requireUser()
+
+  /*
+   * Everything on this page belongs to one person: a password, browser
+   * tokens, and credentials for MakerWorld and Thingiverse. On the demo that
+   * person is every visitor at once, so all of it is refused server-side.
+   * Saying so once beats a page of forms that each fail on submit.
+   */
+  if (isDemoMode()) {
+    return (
+      <>
+        <PageHeader title="Account settings" description="Signed in as the shared demo account." />
+        <Card className="max-w-3xl">
+          <CardHeader>
+            <CardTitle>Not available in the demo</CardTitle>
+            <CardDescription>
+              Everyone on this demo shares {user.email}, so its password, the browser clipper and
+              MakerWorld and Thingiverse connections are switched off here. On your own PrintBench
+              they all live on this page.
+            </CardDescription>
+          </CardHeader>
+        </Card>
+      </>
+    )
+  }
+
   const canImport = can(
     { id: user.id, role: user.role ?? null, banned: user.banned ?? false },
     'file:upload',
   )
-  const connections = canImport
-    ? await Promise.all([readMakerWorldCookieStatus(), readThingiverseTokenStatus()])
-    : null
+  const [clipperTokens, connections] = await Promise.all([
+    listClipperTokens(getDb(), user.id),
+    canImport ? Promise.all([readMakerWorldCookieStatus(), readThingiverseTokenStatus()]) : null,
+  ])
 
   return (
     <>
@@ -28,6 +59,9 @@ export default async function AccountSettingsPage() {
       />
       <div className="max-w-2xl space-y-6">
         <PasswordForm email={user.email} />
+        {(canImport || clipperTokens.length > 0) && (
+          <ClipperSettings initialTokens={clipperTokens} canImport={canImport} />
+        )}
         {connections && (
           <>
             {connections[0].ok ? (

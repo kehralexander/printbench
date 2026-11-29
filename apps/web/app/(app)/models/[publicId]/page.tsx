@@ -15,6 +15,8 @@ import {
   getSettings,
   isLiked,
   listCollections,
+  listNotes,
+  listPhotos,
   listPrints,
   listSpools,
   modelGeometrySql,
@@ -27,6 +29,7 @@ import {
   slicersFor,
   spoolmanEnabled,
   type SlicerFileMeta,
+  MAX_PHOTOS_PER_MODEL,
 } from '@pb/core'
 import { Breadcrumbs } from '@/components/shell/breadcrumbs'
 import { Card } from '@/components/ui/card'
@@ -49,11 +52,22 @@ import { MoreActions } from './more-actions'
 import { LikeButton } from './like-button'
 import { CollectionPicker } from './collection-picker'
 import { QueueButton } from './queue-button'
+import { OpenInSlicer } from './open-in-slicer'
+import { ModelNotes } from './notes'
+import { ModelPhotos } from './photos'
 
 export const dynamic = 'force-dynamic'
 
 const RENDERING_REFRESH_MS = 5_000
 const PRINTING_REFRESH_MS = 30_000
+
+/** How a linked print reads in the notes dropdown and on a note's badge. */
+const PRINT_OUTCOME: Record<string, string> = {
+  success: 'Printed',
+  failed: 'Failed print',
+  partial: 'Partial print',
+  in_progress: 'Print in progress',
+}
 
 type ModelDetail = {
   id: string
@@ -254,18 +268,31 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
 
   const canQueue = can(policyUser, 'request:create')
 
-  const [prints, stats, suggestions, settings, memberships, liked, queued, spools, filaments] =
-    await Promise.all([
-      listPrints(db, { modelId: model.id, limit: 50 }),
-      printStats(db, model.id),
-      printSuggestions(db),
-      getSettings(db),
-      collectionsForModel(db, model.id),
-      user ? isLiked(db, user.id, model.id) : Promise.resolve(false),
-      canQueue ? openRequestsForModel(db, model.id) : Promise.resolve([]),
-      canLogPrints && !spoolmanEnabled() ? listSpools(db) : Promise.resolve([]),
-      canQueue ? filamentOptions(db) : Promise.resolve([]),
-    ])
+  const [
+    prints,
+    stats,
+    suggestions,
+    settings,
+    memberships,
+    liked,
+    queued,
+    spools,
+    filaments,
+    notes,
+    photos,
+  ] = await Promise.all([
+    listPrints(db, { modelId: model.id, limit: 50 }),
+    printStats(db, model.id),
+    printSuggestions(db),
+    getSettings(db),
+    collectionsForModel(db, model.id),
+    user ? isLiked(db, user.id, model.id) : Promise.resolve(false),
+    canQueue ? openRequestsForModel(db, model.id) : Promise.resolve([]),
+    canLogPrints && !spoolmanEnabled() ? listSpools(db) : Promise.resolve([]),
+    canQueue ? filamentOptions(db) : Promise.resolve([]),
+    listNotes(db, model.id),
+    listPhotos(db, model.id),
+  ])
 
   /*
    * Keep the page current while something on it is still changing: files the
@@ -285,7 +312,8 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
         SELECT 1 AS one FROM libraries
         WHERE id <> ${model.library_id}
           AND (kind = 'managed' OR allow_writes)
-          AND (CASE WHEN backend = 's3' THEN NULLIF(s3_bucket, '') IS NOT NULL ELSE NULLIF(path, '') IS NOT NULL END)
+          AND removal_mode IS NULL
+          AND (CASE WHEN backend = 's3' THEN s3_connection_id IS NOT NULL ELSE NULLIF(path, '') IS NOT NULL END)
         LIMIT 1
       `)
     ).rows.length > 0
@@ -295,6 +323,47 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
     canQueue && !model.is_package && settings.pricing.enabled
       ? await modelPriceEstimate(db, model.id, settings.pricing)
       : null
+
+  /*
+   * A note is authored, so who may change one depends on who wrote it, not on
+   * the role alone. Resolved here with the same can() the server action
+   * enforces with, so the buttons and the action cannot disagree.
+   */
+  const noteViews = notes.map((note) => ({
+    id: note.id,
+    body: note.body,
+    printRunId: note.printRunId,
+    authorName: note.authorName,
+    createdAt: note.createdAt.toISOString(),
+    updatedAt: note.updatedAt.toISOString(),
+    canManage: can(policyUser, 'note:manage', { userId: note.userId }),
+  }))
+
+  const NOTE_DATE = new Intl.DateTimeFormat('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  })
+
+  const notePrintOptions = prints.map((print) => ({
+    id: print.id,
+    label: `${PRINT_OUTCOME[print.status] ?? 'Print'} · ${NOTE_DATE.format(
+      print.startedAt ?? print.createdAt,
+    )}`,
+  }))
+
+  // Same ownership rule as notes: the uploader may change their own, and only
+  // an admin may change someone else's.
+  const photoViews = photos.map((photo) => ({
+    id: photo.id,
+    caption: photo.caption,
+    printRunId: photo.printRunId,
+    uploaderName: photo.uploaderName,
+    width: photo.width,
+    height: photo.height,
+    createdAt: photo.createdAt.toISOString(),
+    canManage: can(policyUser, 'photo:manage', { userId: photo.userId }),
+  }))
 
   const canCollect = can(policyUser, 'collection:edit')
   const allCollections = canCollect ? await listCollections(db) : []
@@ -352,6 +421,17 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
    * creator supplied. Largest wins: a support-only variant is rarely the one
    * someone wants to inspect.
    */
+  /*
+   * Opening a file in a slicer is the thing most people came to do, so it
+   * belongs beside Download rather than only on a file row inside a collapsed
+   * folder. Supports and other extras are legitimate choices, so the button
+   * offers every file a slicer can take rather than guessing one.
+   */
+  const slicerFiles = files.rows
+    .filter((f) => !f.missing_at && slicersFor(f.extension).length > 0)
+    .sort((a, b) => Number(b.size) - Number(a.size))
+    .map((f) => ({ id: f.id, filename: f.filename }))
+
   const VIEWABLE = new Set(['stl', '3mf', 'obj', 'ply'])
   const viewable = files.rows
     .filter((f) => !f.missing_at && VIEWABLE.has(f.extension.toLowerCase()))
@@ -612,6 +692,7 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
                   })),
                 }}
               />
+              <OpenInSlicer files={slicerFiles} label="Open in slicer" variant="secondary" />
               <DownloadModelButton publicId={model.public_id} />
               <MoreActions
                 model={{
@@ -786,6 +867,21 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
               }))}
             />
           )}
+
+          <ModelPhotos
+            publicId={model.public_id}
+            photos={photoViews}
+            prints={notePrintOptions}
+            canUpload={can(policyUser, 'photo:create')}
+            full={photos.length >= MAX_PHOTOS_PER_MODEL}
+          />
+
+          <ModelNotes
+            publicId={model.public_id}
+            notes={noteViews}
+            prints={notePrintOptions}
+            canCreate={can(policyUser, 'note:create')}
+          />
         </div>
 
         {/* First on a phone, where the picture is what tells you which model this is. */}
@@ -818,10 +914,17 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
 
             <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 border-t border-[var(--color-border)] pt-3 text-xs">
               <Fact label="Library">
-                <span className="flex items-center gap-1.5">
+                {/*
+                 * A library has no page of its own: search filtered by library
+                 * id is the library, with every facet and sort already there.
+                 */}
+                <Link
+                  href={`/search?library=${encodeURIComponent(model.library_id)}` as Route}
+                  className="flex items-center gap-1.5 text-[var(--color-accent)] hover:underline"
+                >
                   <HardDrive className="size-3.5 shrink-0 text-[var(--color-ink-faint)]" />
                   {model.library_name}
-                </span>
+                </Link>
               </Fact>
               <Fact label="Folder">
                 <span className="flex items-start gap-1.5 break-all font-mono">

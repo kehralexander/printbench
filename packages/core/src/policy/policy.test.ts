@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest'
+// @covers USER-002
+// @contract core/policy
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   ACTION_MINIMUM_ROLE,
   PolicyError,
@@ -87,6 +89,38 @@ describe('can', () => {
     it("lets an admin manage anyone's list", () => {
       expect(can(admin, 'list:manage', { userId: 'someone-else' })).toBe(true)
     })
+
+    /*
+     * A note is somebody's account of what they did. A member may correct
+     * their own; rewriting a colleague's is an administrator's call.
+     */
+    it("lets a member edit their own note but not another member's", () => {
+      expect(can(member, 'note:manage', { userId: member.id })).toBe(true)
+      expect(can(member, 'note:manage', { userId: 'someone-else' })).toBe(false)
+      expect(can(admin, 'note:manage', { userId: 'someone-else' })).toBe(true)
+    })
+
+    it("keeps note writing out of a viewer's hands", () => {
+      expect(can(viewer, 'note:create')).toBe(false)
+      expect(can(member, 'note:create')).toBe(true)
+    })
+
+    it('scopes an uploaded photo to whoever uploaded it', () => {
+      expect(can(member, 'photo:manage', { userId: member.id })).toBe(true)
+      expect(can(member, 'photo:manage', { userId: 'someone-else' })).toBe(false)
+      expect(can(admin, 'photo:manage', { userId: 'someone-else' })).toBe(true)
+      expect(can(viewer, 'photo:create')).toBe(false)
+      expect(can(member, 'photo:create')).toBe(true)
+    })
+
+    /*
+     * An orphaned note (its author's account is gone) has no owner to defer
+     * to, so the role decides on its own.
+     */
+    it('falls back to the role when a note has no author left', () => {
+      expect(can(member, 'note:manage', { userId: null })).toBe(true)
+      expect(can(viewer, 'note:manage', { userId: null })).toBe(false)
+    })
   })
 })
 
@@ -118,5 +152,43 @@ describe('scan trigger authorization', () => {
   it('requires library management permission to force a scan', () => {
     expect(() => assertCanTriggerScan(member, { force: true })).toThrow(PolicyError)
     expect(() => assertCanTriggerScan(admin, { force: true })).not.toThrow()
+  })
+})
+
+describe('demo mode', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  const fenced: Action[] = [
+    'user:manage',
+    'instance:backup',
+    'diagnostics:view',
+    'printhost:manage',
+    'printhost:send',
+  ]
+
+  it('fences off accounts, backups, diagnostics and print hosts, even for an admin', () => {
+    for (const action of fenced) expect(can(admin, action)).toBe(true)
+    vi.stubEnv('PRINTBENCH_DEMO', '1')
+    for (const action of fenced) expect(can(admin, action)).toBe(false)
+  })
+
+  // The admin UI is the point of the demo, so the rest of it stays reachable.
+  it('leaves settings, libraries and curation alone', () => {
+    vi.stubEnv('PRINTBENCH_DEMO', '1')
+    for (const action of [
+      'settings:manage',
+      'library:manage',
+      'file:upload',
+      'model:edit',
+    ] as const)
+      expect(can(admin, action)).toBe(true)
+  })
+
+  // The browser cannot read the env var, so the sidebar relies on the flag on the user.
+  it('honours the flag on the user where the environment is unreadable', () => {
+    expect(can({ ...admin, demo: true }, 'user:manage')).toBe(false)
+    expect(can({ ...admin, demo: true }, 'settings:manage')).toBe(true)
   })
 })

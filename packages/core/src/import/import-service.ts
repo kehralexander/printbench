@@ -1,11 +1,12 @@
-import { and, eq, isNull, sql } from 'drizzle-orm'
+import { and, asc, eq, isNull, or, sql } from 'drizzle-orm'
 import { nanoid } from 'nanoid'
 import type { Readable } from 'node:stream'
 import type { Database } from '@pb/db'
 import { schema } from '@pb/db'
 import { assertCan } from '../policy/policy'
 import { decryptSecret, encryptSecret } from '../security/secret-box'
-import { createStorageAdapter, libraryLocationFromRow } from '../storage/factory'
+import { createStorageAdapter } from '../storage/factory'
+import { resolveLibraryLocation } from '../services/s3-connection-service'
 import { scanLibraryUnderLock } from '../scan/scan-service'
 import { withLibraryScanLock } from '../scan/library-scan-lock'
 import { updateModel, syncSidecar } from '../services/model-service'
@@ -132,6 +133,34 @@ export async function saveThingiverseToken(
     })
 }
 
+function importTargetHasStorage(
+  library: Pick<typeof schema.libraries.$inferSelect, 'backend' | 'path' | 's3ConnectionId'>,
+): boolean {
+  return Boolean(library.backend === 'local' ? library.path : library.s3ConnectionId)
+}
+
+export async function listModelSourceImportTargets(db: Database) {
+  const { libraries } = schema
+  const rows = await db
+    .select({
+      id: libraries.id,
+      name: libraries.name,
+      backend: libraries.backend,
+      path: libraries.path,
+      s3ConnectionId: libraries.s3ConnectionId,
+    })
+    .from(libraries)
+    .where(
+      and(
+        eq(libraries.scanEnabled, true),
+        or(eq(libraries.kind, 'managed'), eq(libraries.allowWrites, true)),
+        isNull(libraries.removalMode),
+      ),
+    )
+    .orderBy(asc(libraries.name), asc(libraries.id))
+  return rows.filter(importTargetHasStorage).map(({ id, name, backend }) => ({ id, name, backend }))
+}
+
 export async function createMakerWorldImport(
   db: Database,
   input: { userId: string; libraryId: string; url: string },
@@ -172,7 +201,7 @@ export async function createModelSourceImport(
   if (!library || (library.kind !== 'managed' && !library.allowWrites)) {
     throw new MakerWorldImportError('That library is read-only or no longer exists.')
   }
-  if (!library.scanEnabled || (library.backend === 'local' ? !library.path : !library.s3Bucket)) {
+  if (!library.scanEnabled || !importTargetHasStorage(library)) {
     throw new MakerWorldImportError('That library needs working storage and scanning enabled.')
   }
   if (parsed.provider === 'makerworld' && !(await getMakerWorldCookieStatus(db, input.userId))) {
@@ -339,7 +368,7 @@ async function runMakerWorldImport(
         'This model has no supported printable files, or too many files to import.',
       )
     }
-    const storage = createStorageAdapter(libraryLocationFromRow(library))
+    const storage = createStorageAdapter(await resolveLibraryLocation(db, library))
     importStorage = storage
     // The request's UUID reserves its own folder. A retry never overwrites an
     // existing library model or treats someone else's folder as staging space.
@@ -387,7 +416,7 @@ async function runMakerWorldImport(
           published.push(file.to)
         }
         const derived: string[] = []
-        const location = { ...libraryLocationFromRow(library), groupingMode: library.groupingMode }
+        const location = { ...storage.library, groupingMode: library.groupingMode }
         const outcome = await scanLibraryUnderLock(
           { db, storage, library: location },
           {

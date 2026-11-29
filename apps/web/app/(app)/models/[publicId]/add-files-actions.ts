@@ -3,12 +3,12 @@
 import { eq } from 'drizzle-orm'
 import { revalidatePath } from 'next/cache'
 import {
-  FolderConversionError,
-  PolicyError,
   assertCan,
   convertFileModelToFolder,
   createStorageAdapter,
-  libraryLocationFromRow,
+  FolderConversionError,
+  PolicyError,
+  resolveLibraryLocation,
 } from '@pb/core'
 import { requireUser } from '@pb/auth'
 import { getDb, schema } from '@pb/db'
@@ -45,7 +45,7 @@ export async function convertToFolder(publicId: string): Promise<Result> {
 
     const { path } = await convertFileModelToFolder(
       db,
-      createStorageAdapter(libraryLocationFromRow(found.library)),
+      createStorageAdapter(await resolveLibraryLocation(db, found.library)),
       { model: found.model, library: found.library },
     )
 

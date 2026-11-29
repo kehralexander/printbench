@@ -13,11 +13,31 @@ import { BackupError, IDENTIFIER } from './manifest'
 /**
  * Left out of every backup, and so empty after a restore.
  *
- * Sessions and verification tokens belong to browsers and emails that have no
+ * Sessions and connection or verification tokens belong to browsers and emails that have no
  * business working against a different instance. Logs and process heartbeats
  * describe the machine the backup was taken on, not the data.
+ *
+ * The filament catalogue ships inside the release and is rebuilt from it: the
+ * worker re-imports it after a restore (its meta row is gone, so the import
+ * is not a no-op), and the restored instance gets the catalogue of the
+ * version it runs, not the one the backup was taken on. Backing it up would
+ * only add ~60k rows of reference data to every archive.
  */
-export const EXCLUDED_TABLES = new Set(['session', 'verification', 'app_logs', 'process_status'])
+export const EXCLUDED_TABLES = new Set([
+  'session',
+  'verification',
+  'clipper_tokens',
+  'app_logs',
+  'process_status',
+  'filament_catalog_brands',
+  'filament_catalog_stores',
+  'filament_catalog_materials',
+  'filament_catalog_filaments',
+  'filament_catalog_variants',
+  'filament_catalog_sizes',
+  'filament_catalog_purchase_links',
+  'filament_catalog_meta',
+])
 
 /**
  * Columns encrypted under BETTER_AUTH_SECRET.
@@ -29,7 +49,15 @@ export const EXCLUDED_TABLES = new Set(['session', 'verification', 'app_logs', '
  * schema so that cannot happen quietly.
  */
 export const SECRET_COLUMNS = [
-  { table: 'libraries', column: 's3_secret_access_key', key: 'id' },
+  /*
+   * Gone from the current schema — S3 keys moved to s3_connections — but kept
+   * so that a backup taken before the move can still be restored with its
+   * key. The restore loads rows at the backup's own schema version, writes
+   * the key back here, and the migration that follows carries it across. An
+   * export simply skips it, because the column is not there.
+   */
+  { table: 'libraries', column: 's3_secret_access_key', key: 'id', legacy: true },
+  { table: 's3_connections', column: 'secret_access_key', key: 'id' },
   { table: 'print_hosts', column: 'credentials', key: 'id' },
   { table: 'provider_credentials', column: 'makerworld_cookie_encrypted', key: 'user_id' },
   { table: 'provider_credentials', column: 'thingiverse_token_encrypted', key: 'user_id' },

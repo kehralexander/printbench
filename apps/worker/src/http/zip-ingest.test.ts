@@ -1,3 +1,5 @@
+// @covers UPLOAD-002
+// @bug e025e9d
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -25,7 +27,7 @@ describe('extractZipIntoLibrary', () => {
   /**
    * A managed local library, which is what an upload target always is. The
    * extractor writes through this rather than touching `fs`, so the same code
-   * path serves an S3 bucket — see the MinIO checks in verify-s3.mts.
+   * path serves an S3 bucket — see the bucket checks in verify-s3.mts.
    */
   const storage = () =>
     new LocalAdapter({

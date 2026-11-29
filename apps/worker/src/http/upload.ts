@@ -12,7 +12,7 @@ import {
   dirname,
   extensionOf,
   isSafeRelativePath,
-  libraryLocationFromRow,
+  resolveLibraryLocation,
   normalizePath,
   isIgnoredName,
   isIndexable,
@@ -22,6 +22,7 @@ import {
 import { JOB, getQueue } from '@pb/jobs'
 import { extractZipIntoLibrary, ZipIngestError } from './zip-ingest'
 import { freePath, pathWithinModel } from './model-target'
+import { assertDemoQuota, DemoQuotaError, uploadMaxSize } from '../demo/quota'
 
 /**
  * Resumable uploads, via the tus protocol.
@@ -129,7 +130,7 @@ function getServer(stagingDir: string): Server {
     datastore: new FileStore({ directory: stagingDir }),
     // 8 GB. Larger than any single mesh anyone reasonably has, small enough
     // that a runaway client cannot fill the disk.
-    maxSize: 8 * 1024 * 1024 * 1024,
+    maxSize: uploadMaxSize(8 * 1024 * 1024 * 1024),
     respectForwardedHeaders: true,
 
     /*
@@ -176,6 +177,17 @@ function getServer(stagingDir: string): Server {
       }
     },
 
+    async onUploadCreate(_request, upload) {
+      try {
+        await assertDemoQuota(upload.size ?? 0, stagingDir)
+      } catch (error) {
+        if (error instanceof DemoQuotaError)
+          throw { status_code: error.status, body: error.message }
+        throw error
+      }
+      return {}
+    },
+
     async onUploadFinish(request, upload) {
       await ingest(upload.id, upload.metadata ?? {}, stagingDir)
       return {}
@@ -216,6 +228,13 @@ async function ingest(
     console.warn(`[upload] library ${libraryId} cannot receive uploads`)
     return
   }
+  if (library.removalMode) {
+    // Its files are being deleted or moved away; anything written now would
+    // be deleted with them, or stranded once the library is gone.
+    console.warn(`[upload] refusing to write into ${library.name}, which is being removed`)
+    await rm(path.join(stagingDir, uploadId), { force: true })
+    return
+  }
   if (library.kind !== 'managed' && !library.allowWrites) {
     // The promise that in-place libraries are read-only holds for uploads too.
     console.warn(`[upload] refusing to write into read-only library ${library.name}`)
@@ -223,7 +242,7 @@ async function ingest(
     return
   }
 
-  const storage = createStorageAdapter(libraryLocationFromRow(library))
+  const storage = createStorageAdapter(await resolveLibraryLocation(getDb(), library))
   const staged = path.join(stagingDir, uploadId)
 
   /*

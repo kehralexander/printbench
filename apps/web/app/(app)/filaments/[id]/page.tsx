@@ -2,6 +2,7 @@ import { notFound, redirect } from 'next/navigation'
 import { getSessionUser } from '@pb/auth'
 import {
   can,
+  catalogPicks,
   listFilaments,
   listSpools,
   spoolHistory,
@@ -24,10 +25,13 @@ export default async function SpoolPage({ params }: { params: Promise<{ id: stri
   const spools = await listSpools(getDb())
   const spool = spools.find((s) => s.id === id)
   if (!spool) notFound()
-  const [history, filaments, prints] = await Promise.all([
+  const [history, filaments, prints, catalogEntry] = await Promise.all([
     spoolHistory(getDb(), id),
     listFilaments(getDb()),
     spoolPrints(getDb(), id),
+    spool.filament.catalogVariantUuid
+      ? catalogPicks(getDb(), [spool.filament.catalogVariantUuid]).then((p) => p[0] ?? null)
+      : null,
   ])
   return (
     <>
@@ -39,6 +43,7 @@ export default async function SpoolPage({ params }: { params: Promise<{ id: stri
         filaments={filaments}
         history={history}
         prints={prints}
+        catalogEntry={catalogEntry}
         canManage={can(user, 'filament:manage')}
       />
     </>

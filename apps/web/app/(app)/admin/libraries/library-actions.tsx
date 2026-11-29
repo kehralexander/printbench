@@ -2,7 +2,15 @@
 
 import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
-import { AlertTriangle, History, MoreHorizontal, RefreshCw, ScanSearch, Trash2 } from 'lucide-react'
+import {
+  AlertTriangle,
+  History,
+  MoreHorizontal,
+  Pencil,
+  RefreshCw,
+  ScanSearch,
+  Trash2,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -60,6 +68,11 @@ export function LibraryActions({
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent>
+          <DropdownMenuItem onSelect={() => router.push(`/admin/libraries/${libraryId}`)}>
+            <Pencil />
+            Edit
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
           {scans && (
             <>
               <DropdownMenuItem disabled={pending} onSelect={() => run({ mode: 'deep' })}>

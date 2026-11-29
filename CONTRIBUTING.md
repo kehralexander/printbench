@@ -47,6 +47,23 @@ suite includes the existing `verify:phase1` authentication checks. A separate
 CI job builds the Docker image. The local `check` command does not start a server or build images.
 For changes affecting builds, also run `npm run build`.
 
+### What each test is for
+
+Read [docs/testing.md](docs/testing.md) before adding, changing or deleting a
+test. Each test stands behind a scenario in
+`tests/scenarios/catalogue.json`, a bug, or a module contract, and says which at
+the top of its file.
+
+```bash
+npm run test:map                            # the rules, and coverage by scenario
+npm run test:guard -- --base origin/main    # what your branch loosens or removes
+```
+
+`test:map` grades each scenario by the strongest test behind it: `acceptance` (a
+browser drives the running app), `integration` (real Postgres), `unit`, `mocked`
+(a file that uses `vi.mock`), or none. The grade is per file, so it is an upper
+bound on what is really covered. Both commands run in CI.
+
 ### Unit and integration tests
 
 ```bash
@@ -175,7 +192,8 @@ up in `apps/web`, the worker cannot enforce it.
   genuinely welcome, just not in the same PR.
 - Explain **why** in the commit message. The codebase's comments are written
   that way and it is the convention worth keeping.
-- New behaviour comes with a test. The suite is fast, so this is cheap.
+- Behaviour someone relies on comes with a test; not every change needs one.
+  See [docs/testing.md](docs/testing.md).
 - Formatting is Prettier's problem, not yours or a reviewer's: `npm run format`.
 
 ## Reporting bugs and security issues

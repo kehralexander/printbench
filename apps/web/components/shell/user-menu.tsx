@@ -9,10 +9,13 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { ChevronsUpDown, LogOut, Settings } from 'lucide-react'
+import { ChevronsUpDown, CircleHelp, LogOut, Settings } from 'lucide-react'
 import type { PolicyUser } from '@pb/core/policy'
 import { signOut } from '@/lib/auth-client'
 import { ThemeToggle } from './theme-toggle'
+
+/** The user guide. Written for upstream PrintBench, so it covers what the fork shares with it. */
+const DOCS_URL = 'https://docs.printbench.app/'
 
 const ROLE_LABEL: Record<string, string> = {
   admin: 'Admin',
@@ -57,6 +60,12 @@ export function UserMenu({ user }: { user: PolicyUser & { name: string; email: s
             <Settings className="size-4" />
             Account settings
           </Link>
+        </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <a href={DOCS_URL} target="_blank" rel="noreferrer noopener">
+            <CircleHelp className="size-4" />
+            Help and documentation
+          </a>
         </DropdownMenuItem>
         <div className="flex items-center justify-between px-2 py-1">
           <span className="text-sm text-[var(--color-ink-muted)]">Theme</span>

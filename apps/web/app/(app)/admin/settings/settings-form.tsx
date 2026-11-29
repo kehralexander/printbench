@@ -3,7 +3,7 @@
 import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { Check, Loader2 } from 'lucide-react'
-import type { Settings } from '@pb/core'
+import type { Settings, UpdateStatus } from '@pb/core'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
@@ -12,6 +12,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { saveSettings } from './actions'
 import { PricingSettingsSection } from './pricing-settings'
 import { Toggle } from './toggle'
+import { UpdateStatusPanel } from './update-status'
 
 /**
  * The settings page, kept deliberately short.
@@ -22,9 +23,11 @@ import { Toggle } from './toggle'
  */
 export function SettingsForm({
   initial,
+  update,
   ssoProvider,
 }: {
   initial: Settings
+  update: UpdateStatus | null
   /** The configured SSO provider's name, or null when SSO is off. */
   ssoProvider: string | null
 }) {
@@ -166,6 +169,22 @@ export function SettingsForm({
             hint="Lets a signed-out visitor open a model you have explicitly shared. Off means the instance is entirely private."
             checked={values.publicSharing}
             onChange={(value) => set('publicSharing', value)}
+          />
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Updates</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <UpdateStatusPanel initial={update} enabled={values.updateChecks} />
+
+          <Toggle
+            label="Check for new versions"
+            hint="Reads this fork's public release feed on GitHub every few hours and says so in the corner of the screen when a newer version is out. Sends nothing about this instance or its library. Turn it off to keep the instance from making any outbound request."
+            checked={values.updateChecks}
+            onChange={(value) => set('updateChecks', value)}
           />
         </CardContent>
       </Card>

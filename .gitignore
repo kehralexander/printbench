@@ -22,8 +22,9 @@ desktop.ini
 
 # AGPL reference material — never built, never shipped, never imported.
 /reference/
-demo-library/
 data/
+# Except the bundled filament catalogue, which ships in the image (docs/filament-catalog.md).
+!packages/filament-catalog/data/
 
 # Local metadata backups (scripts/backup.mts). Your data, not the project.
 backups/
@@ -32,12 +33,16 @@ backups/
 # and a second tsconfig root that confuses eslint if it is walked.
 .claude/worktrees/
 
+# The base branch's copy of the test guard, unpacked by CI.
+.test-guard/
+
 # Next.js rewrites these on every dev/build run, unprompted. Tracking them
 # only means a dirty tree the first time anyone runs `npm run dev`.
 apps/web/next-env.d.ts
 apps/web/AGENTS.md
 apps/web/CLAUDE.md
 
-# Browser smoke artifacts
+# Browser extension and smoke artifacts
+web-ext-artifacts/
 test-results/
 playwright-report/

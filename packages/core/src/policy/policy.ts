@@ -6,6 +6,8 @@
  * authorization on its own — every mutating action calls this server-side too.
  */
 
+import { isDemoMode } from '../config/demo'
+
 export const ROLES = { admin: 'admin', member: 'member', viewer: 'viewer' } as const
 export type Role = (typeof ROLES)[keyof typeof ROLES]
 
@@ -34,6 +36,10 @@ export type Action =
   | 'creator:edit'
   | 'file:upload'
   | 'print:log'
+  | 'note:create'
+  | 'note:manage'
+  | 'photo:create'
+  | 'photo:manage'
   | 'request:manage'
   | 'billing:manage'
   // Personal, available to anyone signed in
@@ -75,6 +81,17 @@ const MINIMUM: Record<Action, Role> = {
   'creator:edit': ROLES.member,
   'file:upload': ROLES.member,
   'print:log': ROLES.member,
+  /*
+   * Writing a note about a shared model is curation, like logging a print, so
+   * it needs a member. Editing one is further scoped to its author below: a
+   * member may correct their own note, and only an admin may touch someone
+   * else's.
+   */
+  'note:create': ROLES.member,
+  'note:manage': ROLES.member,
+  // Photographs are authored the same way, and scoped the same way.
+  'photo:create': ROLES.member,
+  'photo:manage': ROLES.member,
   'request:manage': ROLES.member,
   /*
    * Quoting, taking payments, customers and invoices: the money side of
@@ -102,12 +119,44 @@ export interface PolicyUser {
   id: string
   role?: Role | string | null
   banned?: boolean | null
+  /**
+   * Set by the server when rendering for a demo instance. The browser cannot
+   * read PRINTBENCH_DEMO, so the sidebar's copy of can() learns it here.
+   */
+  demo?: boolean
 }
+
+/**
+ * Areas a public demo visitor must not reach, whatever their role.
+ *
+ * Users and invitations would let one visitor lock out the next; backups hold
+ * every credential; diagnostics show how the host is run; print hosts make the
+ * server connect to any address a stranger types. The rest of the admin UI
+ * stays open, because showing it is the point of a demo.
+ */
+const DEMO_DENIED: ReadonlySet<Action> = new Set([
+  'user:manage',
+  'instance:backup',
+  'diagnostics:view',
+  'printhost:manage',
+  'printhost:send',
+])
 
 /** Ownership-scoped resources: a viewer may edit their own list, not others'. */
 export interface OwnedResource {
   userId?: string | null
 }
+
+/**
+ * Actions where the row's owner matters as much as the role. Anyone below
+ * admin may act on their own row and no one else's.
+ */
+const OWNED: ReadonlySet<Action> = new Set([
+  'list:manage',
+  'like:toggle',
+  'note:manage',
+  'photo:manage',
+])
 
 export function can(
   user: PolicyUser | null | undefined,
@@ -121,10 +170,13 @@ export function can(
   const role = normalizeRole(user.role)
   if (!role) return false
 
-  // Personal collections belong to their owner regardless of role.
-  if ((action === 'list:manage' || action === 'like:toggle') && resource) {
+  if (DEMO_DENIED.has(action) && (user.demo || isDemoMode())) return false
+
+  // Personal collections and authored notes belong to whoever made them,
+  // regardless of role.
+  if (OWNED.has(action) && resource) {
     if (resource.userId && resource.userId !== user.id) {
-      // Only an admin may touch someone else's list.
+      // Only an admin may touch someone else's.
       return role === ROLES.admin
     }
   }

@@ -183,6 +183,62 @@
       "when": 1795146201247,
       "tag": "0025_slicer_meta",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1795348584796,
+      "tag": "0026_peaceful_thunderbird",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1795349642284,
+      "tag": "0027_daffy_ghost_rider",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1795416882579,
+      "tag": "0028_perfect_sauron",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1795518641350,
+      "tag": "0029_s3_connections",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1795518641816,
+      "tag": "0030_move_s3_settings_to_connections",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1795518656580,
+      "tag": "0031_drop_library_s3_columns",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1795523351932,
+      "tag": "0032_library_removal",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1795546182730,
+      "tag": "0033_clear_james_howlett",
+      "breakpoints": true
     }
   ]
 }

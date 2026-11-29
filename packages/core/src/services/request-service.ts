@@ -20,7 +20,8 @@ import {
   storedSlicerMeta,
 } from './slicer-metadata-service'
 import type { GcodeTool } from '../slicer/gcode-tools'
-import { createStorageAdapter, libraryLocationFromRow } from '../storage/factory'
+import { createStorageAdapter } from '../storage/factory'
+import { resolveLibraryLocation } from './s3-connection-service'
 import {
   MAX_BULK_REQUESTS,
   MAX_ESTIMATE_MIN,
@@ -357,7 +358,7 @@ async function readPlate(
       : undefined
   if (!gcode) return { durationMin: null, filamentG: null, tools: null }
 
-  const metadata = storedSlicerMeta(gcode) ?? (await readPlateFile(gcode, options.scanTools))
+  const metadata = storedSlicerMeta(gcode) ?? (await readPlateFile(db, gcode, options.scanTools))
   const minutes = metadata.durationMin
   const tools = (metadata.filaments ?? []).map((tool) => ({
     ...tool,
@@ -383,6 +384,7 @@ async function readPlate(
 }
 
 async function readPlateFile(
+  db: Database,
   gcode: {
     filename: string
     size: number | null
@@ -394,7 +396,7 @@ async function readPlateFile(
   const relativePath = gcode.model.isFileModel
     ? gcode.model.path
     : `${gcode.model.path}/${gcode.filename}`
-  const storage = createStorageAdapter(libraryLocationFromRow(gcode.library))
+  const storage = createStorageAdapter(await resolveLibraryLocation(db, gcode.library))
   return scanTools
     ? await readGcodeWithTools(storage, relativePath, gcode.size)
     : await readGcodeMetadata(storage, relativePath, gcode.size)

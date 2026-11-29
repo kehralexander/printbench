@@ -10,6 +10,7 @@ import { z } from 'zod'
 
 export const JOB = {
   libraryScan: 'library.scan',
+  libraryRemove: 'library.remove',
   makerWorldImport: 'model.import-makerworld',
   modelIndex: 'model.index',
   modelMove: 'model.move',
@@ -22,6 +23,7 @@ export const JOB = {
   scheduleSweep: 'library.schedule',
   maintReconcile: 'maint.reconcile',
   maintArchive: 'maint.archive',
+  filamentCatalogSync: 'filament-catalog.sync',
 } as const
 
 export type JobName = (typeof JOB)[keyof typeof JOB]
@@ -39,6 +41,8 @@ export const payloads = {
      */
     restoreSidecars: z.boolean().optional(),
   }),
+  /** What to do is recorded on the library row, so the payload only names it. */
+  [JOB.libraryRemove]: z.object({ libraryId: z.string().uuid() }),
   [JOB.modelIndex]: z.object({ modelId: z.string().uuid() }),
   [JOB.modelMove]: z.object({
     modelId: z.string().uuid(),
@@ -61,6 +65,7 @@ export const payloads = {
   [JOB.scheduleSweep]: z.object({}).default({}),
   [JOB.maintReconcile]: z.object({}).default({}),
   [JOB.maintArchive]: z.object({}).default({}),
+  [JOB.filamentCatalogSync]: z.object({}).default({}),
 } as const
 
 export type JobPayload<N extends JobName> = z.infer<(typeof payloads)[N]>
@@ -93,6 +98,12 @@ export const JOB_OPTIONS: Record<
 > = {
   [JOB.makerWorldImport]: { concurrency: 1, priority: 9, policy: 'stately' },
   [JOB.libraryScan]: { concurrency: 1, priority: 10, policy: 'stately' },
+  /*
+   * One at a time and `stately`, like a move, and for the same reason: a
+   * replayed removal is not harmless. Deleting a bucket's contents or moving
+   * hundreds of models is also not something to run two of side by side.
+   */
+  [JOB.libraryRemove]: { concurrency: 1, priority: 11, policy: 'stately' },
   [JOB.modelIndex]: { concurrency: 4, priority: 8, policy: 'standard' },
   /*
    * One move at a time, and the highest priority of anything here.
@@ -135,4 +146,10 @@ export const JOB_OPTIONS: Record<
   // Only ever one maintenance sweep in flight.
   [JOB.maintReconcile]: { concurrency: 1, policy: 'stately' },
   [JOB.maintArchive]: { concurrency: 1, policy: 'stately' },
+  /*
+   * Enqueued on every boot and after a restore; usually a no-op that reads one
+   * row. `short` collapses a second request while one is still queued, and the
+   * import itself takes an advisory lock, so overlapping runs are harmless.
+   */
+  [JOB.filamentCatalogSync]: { concurrency: 1, priority: 3, policy: 'short' },
 }

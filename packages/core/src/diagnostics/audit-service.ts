@@ -47,10 +47,16 @@ export const AUDIT_ACTIONS = {
   'library.created': 'Added a library',
   'library.updated': 'Changed a library',
   'library.deleted': 'Deleted a library',
+  'library.removal_requested': 'Started removing a library',
+  'library.removal_stopped': 'Removing a library stopped part-way',
   'library.scan_requested': 'Requested a scan',
   'library.scan_completed': 'Scan finished',
   'library.scan_aborted': 'Scan aborted',
   'library.scan_failed': 'Scan failed',
+
+  'storage.created': 'Added an S3 connection',
+  'storage.updated': 'Changed an S3 connection',
+  'storage.deleted': 'Removed an S3 connection',
 
   'creator.created': 'Added a creator',
 
@@ -61,6 +67,14 @@ export const AUDIT_ACTIONS = {
   'collection.created': 'Created a collection',
   'collection.updated': 'Renamed a collection',
   'collection.deleted': 'Deleted a collection',
+
+  'note.created': 'Wrote a note on a model',
+  'note.updated': 'Edited a note on a model',
+  'note.deleted': 'Deleted a note on a model',
+
+  'photo.added': 'Added a photo to a model',
+  'photo.updated': 'Edited a photo on a model',
+  'photo.deleted': 'Deleted a photo from a model',
 
   'print.logged': 'Logged a print',
   'print.completed': 'Print completed',
@@ -113,6 +127,7 @@ export const AUDIT_CATEGORIES = {
   user: 'Users',
   model: 'Models',
   library: 'Libraries',
+  storage: 'Storage',
   creator: 'Creators',
   tag: 'Tags',
   collection: 'Collections',

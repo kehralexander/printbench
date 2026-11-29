@@ -3,8 +3,16 @@ import Link from 'next/link'
 import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import type { Filament, Spool, spoolHistory, spoolPrints } from '@pb/core'
-import { remainingFromMeasurement } from '@pb/core/filaments'
-import { Archive, ArchiveRestore, Copy, History, MoreHorizontal, Pencil } from 'lucide-react'
+import { remainingFromMeasurement, type CatalogPick } from '@pb/core/filaments'
+import {
+  Archive,
+  ArchiveRestore,
+  Copy,
+  History,
+  MoreHorizontal,
+  Pencil,
+  RefreshCw,
+} from 'lucide-react'
 import { PageHeader } from '@/components/shell/page-header'
 import {
   DropdownMenu,
@@ -13,6 +21,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { EmptyState } from '@/components/ui/empty-state'
@@ -27,7 +36,7 @@ import { Select } from '@/components/ui/select'
 import { Field } from '@/components/ui/field'
 import { StockIndicator } from './library'
 import { EditFilamentForm, SpoolForm } from './spool-form'
-import { correctSpool, setFilamentArchived, setSpoolArchived } from './actions'
+import { correctSpool, refreshFromCatalog, setFilamentArchived, setSpoolArchived } from './actions'
 type StockHistory = Awaited<ReturnType<typeof spoolHistory>>
 type SpoolPrints = Awaited<ReturnType<typeof spoolPrints>>
 export function SpoolDetails({
@@ -37,6 +46,7 @@ export function SpoolDetails({
   filaments,
   history,
   prints,
+  catalogEntry = null,
   canManage,
 }: {
   /** The page header lives here so its actions can open this page's forms. */
@@ -46,6 +56,8 @@ export function SpoolDetails({
   filaments: Filament[]
   history: StockHistory
   prints: SpoolPrints
+  /** The catalogue colour this filament was added from, when it was. */
+  catalogEntry?: CatalogPick | null
   canManage: boolean
 }) {
   const router = useRouter()
@@ -102,6 +114,15 @@ export function SpoolDetails({
                     <Pencil />
                     Edit filament details
                   </DropdownMenuItem>
+                  {catalogEntry && (
+                    <DropdownMenuItem
+                      disabled={pending || spool.filament.archived}
+                      onSelect={() => run(() => refreshFromCatalog(spool.filamentId))}
+                    >
+                      <RefreshCw />
+                      Refresh from catalogue
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
                     disabled={pending || spool.filament.archived}
@@ -158,6 +179,23 @@ export function SpoolDetails({
               <dd>{spool.lowStockG} g</dd>
             </div>
           </dl>
+          {spool.filament.catalogVariantUuid && (
+            <p className="mt-4 flex flex-wrap items-center gap-2 text-sm text-[var(--color-ink-muted)]">
+              From the catalogue:
+              {catalogEntry ? (
+                <Link
+                  href={`/filaments/catalog/${catalogEntry.filamentUuid}`}
+                  className="text-[var(--color-accent)] hover:underline"
+                >
+                  {catalogEntry.brandName} · {catalogEntry.filamentName} ·{' '}
+                  {catalogEntry.variantName}
+                </Link>
+              ) : (
+                <span>entry not loaded</span>
+              )}
+              {catalogEntry?.removed && <Badge tone="danger">No longer in catalogue</Badge>}
+            </p>
+          )}
           {[spool.filament.notes, spool.notes].filter(Boolean).map((note, i) => (
             <p key={i} className="mt-3 whitespace-pre-wrap text-sm">
               {note}

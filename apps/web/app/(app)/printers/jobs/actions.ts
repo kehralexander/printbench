@@ -9,7 +9,7 @@ import {
   decryptSecret,
   dismissJob,
   downloadFromPrinter,
-  libraryLocationFromRow,
+  resolveLibraryLocation,
   linkJobToModel,
 } from '@pb/core'
 import { requireUser } from '@pb/auth'
@@ -134,7 +134,7 @@ export async function addJobFileToModel(jobId: string, modelId: string): Promise
     )
     if (!download.ok) return download
 
-    const storage = createStorageAdapter(libraryLocationFromRow(library))
+    const storage = createStorageAdapter(await resolveLibraryLocation(getDb(), library))
     const target = `${model.path}/${download.filename}`
     const existing = await storage.stat(target)
     if (!existing) await storage.write(target, download.data)
