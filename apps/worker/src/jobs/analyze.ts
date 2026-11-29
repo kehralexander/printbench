@@ -14,7 +14,6 @@ import {
   readSlicerFileMeta,
   readSlicerThumbnails,
   SLICER_META_VERSION,
-  isDemoMode,
   type StorageAdapter,
   type EmbeddedModelMetadata,
 } from '@pb/core'
@@ -119,8 +118,7 @@ export async function handleFileAnalyze(
       }
       const internalId = metadata.sourceIdentifiers?.['MakerWorld internal design ID']
       let source: Awaited<ReturnType<typeof fetchMakerWorldProjectMetadata>> | undefined
-      // The demo makes no outbound calls on a visitor's behalf, even to a fixed host.
-      if (internalId && !isDemoMode()) {
+      if (internalId) {
         try {
           source = await fetchMakerWorldProjectMetadata(internalId)
           metadata = {

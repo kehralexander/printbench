@@ -1,12 +1,11 @@
 import { redirect } from 'next/navigation'
 import { getSessionUser } from '@pb/auth'
-import { can, getSettings, isDemoMode, queueStats } from '@pb/core'
+import { can, getSettings, queueStats } from '@pb/core'
 import { getDb } from '@pb/db'
 import { needsFirstRunSetup } from '@/lib/setup'
 import { Sidebar } from '@/components/shell/sidebar'
 import { PreviewStatusProvider } from '@/components/model/preview-status-provider'
 import { ActivityPanel } from '@/components/shell/activity-panel'
-import { DemoBanner } from '@/components/shell/demo-banner'
 
 export const dynamic = 'force-dynamic'
 
@@ -23,7 +22,6 @@ export default async function AppLayout({ children }: { children: React.ReactNod
 
   const db = getDb()
   const policyUser = { id: user.id, role: user.role ?? 'viewer', banned: user.banned ?? false }
-  const demo = isDemoMode()
 
   /*
    * The queue count is read here rather than inside the nav so the pill is
@@ -45,12 +43,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <Sidebar
         siteName={siteName}
         counts={counts}
-        // The browser cannot read PRINTBENCH_DEMO, so the sidebar's can() is told.
-        user={{ ...policyUser, demo, name: user.name, email: user.email }}
+        user={{ ...policyUser, name: user.name, email: user.email }}
       />
       <main className="min-w-0 flex-1">
         <div className="mx-auto max-w-6xl 2xl:max-w-[1600px] px-5 py-8 sm:px-8">
-          {demo && <DemoBanner />}
           <PreviewStatusProvider>{children}</PreviewStatusProvider>
         </div>
       </main>
