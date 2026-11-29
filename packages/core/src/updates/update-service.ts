@@ -24,9 +24,10 @@ import { z } from 'zod'
  */
 
 /** The public release feed. Unauthenticated, and excludes drafts and prereleases. */
-export const RELEASE_API_URL = 'https://api.github.com/repos/PrintBench/printbench/releases/latest'
+export const RELEASE_API_URL =
+  'https://api.github.com/repos/kehralexander/printbench/releases/latest'
 /** Where someone is sent to read the notes and download. */
-export const RELEASE_PAGE_URL = 'https://github.com/PrintBench/printbench/releases/latest'
+export const RELEASE_PAGE_URL = 'https://github.com/kehralexander/printbench/releases/latest'
 
 /** How long a successful answer is reused. Releases are not minutes apart. */
 export const UPDATE_CHECK_TTL_MS = 6 * 60 * 60 * 1000

@@ -87,7 +87,7 @@ describe('global activity endpoint', () => {
     mocks.peekUpdateStatus.mockReturnValue({
       currentVersion: '0.7.6',
       latestVersion: '0.9.0',
-      releaseUrl: 'https://github.com/PrintBench/printbench/releases/latest',
+      releaseUrl: 'https://github.com/kehralexander/printbench/releases/latest',
       checkedAt: new Date(0).toISOString(),
       updateAvailable: true,
       failed: false,

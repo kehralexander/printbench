@@ -65,11 +65,11 @@ describe('reading the release feed', () => {
   it('reads the published tag and its notes', async () => {
     const fetchImpl = release({
       tag_name: 'v0.9.0',
-      html_url: 'https://github.com/PrintBench/printbench/releases/tag/v0.9.0',
+      html_url: 'https://github.com/kehralexander/printbench/releases/tag/v0.9.0',
     })
     await expect(fetchLatestRelease(fetchImpl)).resolves.toEqual({
       version: '0.9.0',
-      releaseUrl: 'https://github.com/PrintBench/printbench/releases/tag/v0.9.0',
+      releaseUrl: 'https://github.com/kehralexander/printbench/releases/tag/v0.9.0',
     })
     expect(fetchImpl).toHaveBeenCalledWith(RELEASE_API_URL, expect.anything())
   })

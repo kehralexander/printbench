@@ -332,7 +332,7 @@ scan and processing activity; dismissing it stays dismissed until the next
 release.
 
 The check reads one public, unauthenticated URL
-(`api.github.com/repos/PrintBench/printbench/releases/latest`) at most every six
+(`api.github.com/repos/kehralexander/printbench/releases/latest`) at most every six
 hours, and sends nothing about the instance, its library or its users — not even
 the installed version. Prereleases and drafts are ignored, and a version string
 PrintBench cannot parse (a fork, or a local build) is never reported as out of

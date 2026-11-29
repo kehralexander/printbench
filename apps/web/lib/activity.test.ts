@@ -10,7 +10,7 @@ import { UPDATE_ACTIVITY_ID, readActivity, updateActivity } from './activity'
 const UPDATE: UpdateStatus = {
   currentVersion: '0.7.6',
   latestVersion: '0.9.0',
-  releaseUrl: 'https://github.com/PrintBench/printbench/releases/tag/v0.9.0',
+  releaseUrl: 'https://github.com/kehralexander/printbench/releases/tag/v0.9.0',
   checkedAt: new Date(0).toISOString(),
   updateAvailable: true,
   failed: false,
