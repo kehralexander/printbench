@@ -5,7 +5,7 @@ import { notFound } from 'next/navigation'
 import { headers } from 'next/headers'
 import { sql } from 'drizzle-orm'
 import { AlertTriangle, Box, Boxes, FolderOpen, HardDrive, Package } from 'lucide-react'
-import { getDb } from '@pb/db'
+import { getDb, type ProjectPlate } from '@pb/db'
 import { filamentOptions } from '@/lib/filament-options'
 import { getSessionUser } from '@pb/auth'
 import {
@@ -24,6 +24,8 @@ import {
   printStats,
   formatMoney,
   hasSlicerThumbnail,
+  isMultiPlate,
+  plateLabel,
   modelPriceEstimate,
   printSuggestions,
   slicersFor,
@@ -128,6 +130,7 @@ type FileRow = {
   bbox_x: string | null
   bbox_y: string | null
   bbox_z: string | null
+  plates: ProjectPlate[] | null
 }
 
 export async function generateMetadata({ params }: { params: Promise<{ publicId: string }> }) {
@@ -188,7 +191,8 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
 
   const files = await db.execute<FileRow>(sql`
     SELECT id, filename, extension, category, size, previewable, presupported, missing_at,
-           thumb_state, thumb_key, triangle_count, slicer_meta, slicer_meta_error, bbox_x, bbox_y, bbox_z
+           thumb_state, thumb_key, triangle_count, slicer_meta, slicer_meta_error, bbox_x, bbox_y, bbox_z,
+           plates
     FROM model_files WHERE model_id = ${model.id}
     ORDER BY category, filename
   `)
@@ -572,6 +576,7 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
               id: file.id,
               filename: file.filename,
               category: file.category as 'model' | 'slicer',
+              plates: isMultiPlate(file.plates) ? file.plates!.map(plateLabel) : null,
             })),
           filaments,
         }

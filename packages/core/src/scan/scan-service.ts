@@ -500,6 +500,7 @@ async function upsertFiles(
                 analysisState: 'pending' as const,
                 thumbState: 'pending' as const,
                 slicerMetaVersion: null,
+                platesVersion: null,
               }
             : {}),
         })

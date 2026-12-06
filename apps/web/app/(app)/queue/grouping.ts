@@ -13,6 +13,8 @@ export interface GroupableRow {
   customerId: string | null
   requestedBy: string | null
   filename: string | null
+  /** "Plate 3: Lid", for a request that prints one plate of a project. */
+  plateName?: string | null
 }
 
 export interface RowGroup<T extends GroupableRow> {
@@ -55,10 +57,12 @@ export function partNameFromFile(filename: string | null): string | null {
 }
 
 /**
- * What to call a row inside its group: the part from the file, else the
+ * What to call a row inside its group: its plate, for one plate of a project
+ * (the plates share the file); else the part from the file, else the
  * request's own title when it says more than the model name, else the file.
  */
 export function partName(row: GroupableRow): string {
+  if (row.plateName) return row.plateName
   const fromFile = partNameFromFile(row.filename)
   if (fromFile) return fromFile
   if (row.modelName == null || !sameName(row.title, row.modelName)) return row.title

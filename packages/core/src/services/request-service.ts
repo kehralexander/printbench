@@ -1,6 +1,6 @@
 import { eq, sql } from 'drizzle-orm'
 import { customAlphabet } from 'nanoid'
-import type { Database } from '@pb/db'
+import type { Database, ProjectPlate } from '@pb/db'
 import { schema } from '@pb/db'
 import { deletePrint, logPrint } from './print-service'
 import { FilamentValidationError } from './filament-fields'
@@ -94,6 +94,19 @@ export class RequestValidationError extends Error {
   }
 }
 
+/** A request's print-time slice, as the queue shows it. */
+export interface RequestSlice {
+  id: string
+  status: 'queued' | 'slicing' | 'done' | 'failed'
+  hostId: string
+  hostName: string
+  error: string | null
+  estimatedMin: number | null
+  filamentG: number | null
+  processProfile: string
+  filamentProfile: string
+}
+
 export interface PrintRequest {
   id: string
   title: string
@@ -109,6 +122,19 @@ export interface PrintRequest {
   thumbFileId: string | null
   modelFileId: string | null
   filename: string | null
+  /** Of the chosen file, lower-case without the dot. */
+  fileExtension: string | null
+  /** The machine a chosen G-code was sliced for, as its own config says. */
+  filePrinterModel: string | null
+  /** The print-time slice of its file, while it has one for that file. */
+  slice: RequestSlice | null
+  /** The plate of a multi-plate project it prints, from 1; null is the whole file. */
+  plate: number | null
+  /**
+   * The plates of its file when that is a slicer project, as last read; null
+   * when not read yet or not a project.
+   */
+  filePlates: ProjectPlate[] | null
   /** True when the linked model has since gone missing from disk. */
   modelMissing: boolean
 
@@ -1002,11 +1028,105 @@ export async function linkRequest(
           -- id that the check constraint would reject on the next write.
           model_file_id = ${modelId ? modelFileId : null},
           estimated_min = coalesce(estimated_min, ${facts.estimatedMin}::int),
-          ${fileChanged ? sql`${REQUOTE},` : sql``}
+          -- A plate number belongs to the file it was picked from.
+          ${fileChanged ? sql`${REQUOTE}, plate = NULL,` : sql``}
           updated_at = now()
       WHERE id = ${requestId}`)
     await writeFilaments(tx, requestId, filaments)
   })
+}
+
+/**
+ * Turns a request for a multi-plate project into one request per plate.
+ *
+ * Each plate is sliced and printed on its own, maybe on different printers on
+ * different days, so each gets its own row to track: the request keeps the
+ * first plate and copies take the rest, with the same requester, quantity,
+ * filaments, priority and due date. Estimates are cleared, since one for the
+ * whole project is wrong for every plate; slicing fills them per plate. Only
+ * for a request still waiting, with nothing printed or invoiced yet.
+ *
+ * Returns the ids in plate order and the G-code keys of any slice the request
+ * had, for the caller to delete once this has committed.
+ */
+export async function splitRequestByPlate(
+  db: Database,
+  requestId: string,
+): Promise<{ ids: string[]; replacedKeys: string[] }> {
+  const rows = await db.execute<{
+    title: string
+    status: PrintRequestStatus
+    prints_done: number
+    invoice_id: string | null
+    plate: number | null
+    plates: ProjectPlate[] | null
+  }>(sql`
+    SELECT r.title, r.status, r.prints_done, r.invoice_id, r.plate, mf.plates
+    FROM print_requests r
+    LEFT JOIN model_files mf ON mf.id = r.model_file_id
+    WHERE r.id = ${requestId}`)
+  const request = rows.rows[0]
+  if (!request) throw new RequestValidationError('That request is no longer in the queue.')
+  if (request.plate != null) throw new RequestValidationError('It is one plate already.')
+  const plates = request.plates ?? []
+  if (plates.length < 2) {
+    throw new RequestValidationError('Its file is not a project with several plates.')
+  }
+  if (request.status !== 'requested' || request.prints_done > 0 || request.invoice_id) {
+    throw new RequestValidationError('Only a request that has not been printed can be split.')
+  }
+
+  const [first, ...rest] = plates
+  return db.transaction(async (tx) => {
+    const replaced = await tx.execute<{ gcode_key: string | null }>(sql`
+      DELETE FROM print_slices WHERE request_id = ${requestId} RETURNING gcode_key`)
+    await tx.execute(sql`
+      UPDATE print_requests
+      SET title = ${plateTitle(request.title, first!)}, plate = ${first!.index},
+          slice_id = NULL, estimated_min = NULL, ${REQUOTE}, updated_at = now()
+      WHERE id = ${requestId}`)
+
+    const ids = [requestId]
+    for (const [offset, plate] of rest.entries()) {
+      // Each plate keeps the request's place in the queue. Every ordering, the
+      // planner's too, breaks ties on created_at, so the copies are stamped a
+      // millisecond apart after the original to stay in plate order.
+      const copied = await tx.execute<{ id: string }>(sql`
+        INSERT INTO print_requests
+          (title, notes, requested_by, requested_by_user_id, model_id, model_file_id, plate,
+           quantity, priority, due_at, customer_id, pricing_tier, created_by, position,
+           created_at)
+        SELECT ${plateTitle(request.title, plate)}, notes, requested_by, requested_by_user_id,
+               model_id, model_file_id, ${plate.index}, quantity, priority, due_at, customer_id,
+               pricing_tier, created_by, position,
+               created_at + make_interval(secs => ${(offset + 1) / 1000}::double precision)
+        FROM print_requests WHERE id = ${requestId}
+        RETURNING id`)
+      const id = copied.rows[0]!.id
+      await tx.execute(sql`
+        INSERT INTO print_request_filaments
+          (request_id, position, tool, material, color_hex, color_name, spoolman_spool_id,
+           spool_id, grams)
+        SELECT ${id}, position, tool, material, color_hex, color_name, spoolman_spool_id,
+               spool_id, NULL
+        FROM print_request_filaments WHERE request_id = ${requestId}`)
+      ids.push(id)
+    }
+    // Grams were weighed for the whole project.
+    await tx.execute(sql`
+      UPDATE print_request_filaments SET grams = NULL WHERE request_id = ${requestId}`)
+
+    return {
+      ids,
+      replacedKeys: replaced.rows.map((row) => row.gcode_key).filter((key): key is string => !!key),
+    }
+  })
+}
+
+/** "Detergent Dispenser · Lid", or "… · Plate 3" for a plate with no name. */
+export function plateTitle(title: string, plate: ProjectPlate): string {
+  const suffix = ` · ${plate.name || `Plate ${plate.index}`}`
+  return title.slice(0, Math.max(1, MAX_TITLE - suffix.length)).trimEnd() + suffix
 }
 
 export async function deleteRequest(db: Database, requestId: string): Promise<void> {
@@ -1030,6 +1150,19 @@ type Row = {
   thumb_file_id: string | null
   model_file_id: string | null
   filename: string | null
+  file_extension: string | null
+  file_printer_model: string | null
+  plate: number | null
+  file_plates: ProjectPlate[] | null
+  slice_id: string | null
+  slice_status: RequestSlice['status'] | null
+  slice_host_id: string | null
+  slice_host_name: string | null
+  slice_error: string | null
+  slice_estimated_min: number | null
+  slice_filament_g: string | null
+  slice_process: string | null
+  slice_filament: string | null
   quantity: number
   priority: PrintRequestPriority
   status: PrintRequestStatus
@@ -1075,7 +1208,13 @@ const SELECT_REQUEST = sql`
          (SELECT f.id FROM model_files f
            WHERE f.model_id = m.id AND f.thumb_state = 'ok' AND f.missing_at IS NULL
            ORDER BY (f.category = 'slicer'), f.size DESC LIMIT 1) AS thumb_file_id,
-         r.model_file_id, mf.filename,
+         r.model_file_id, mf.filename, lower(mf.extension) AS file_extension,
+         mf.slicer_meta->>'printerModel' AS file_printer_model,
+         r.plate, mf.plates AS file_plates,
+         s.id AS slice_id, s.status AS slice_status, s.host_id AS slice_host_id,
+         sh.name AS slice_host_name, s.error AS slice_error,
+         s.estimated_min AS slice_estimated_min, s.filament_g AS slice_filament_g,
+         s.process_profile AS slice_process, s.filament_profile AS slice_filament,
          r.quantity, r.priority, r.status,
          coalesce((
            SELECT json_agg(json_build_object(
@@ -1105,6 +1244,9 @@ const SELECT_REQUEST = sql`
   ) lh ON true
   LEFT JOIN models m ON m.id = r.model_id
   LEFT JOIN model_files mf ON mf.id = r.model_file_id
+  -- Only while it is a slice of the file the request still points at.
+  LEFT JOIN print_slices s ON s.id = r.slice_id AND s.model_file_id = r.model_file_id
+  LEFT JOIN print_hosts sh ON sh.id = s.host_id
   LEFT JOIN customers c ON c.id = r.customer_id
   LEFT JOIN invoices inv ON inv.id = r.invoice_id
   LEFT JOIN "user" u ON u.id = r.created_by`
@@ -1129,6 +1271,24 @@ function toRequest(row: Row): PrintRequest {
     thumbFileId: row.thumb_file_id,
     modelFileId: row.model_file_id,
     filename: row.filename,
+    fileExtension: row.file_extension,
+    filePrinterModel: row.file_printer_model,
+    plate: row.plate,
+    filePlates: row.file_plates,
+    slice:
+      row.slice_id && row.slice_status && row.slice_host_id
+        ? {
+            id: row.slice_id,
+            status: row.slice_status,
+            hostId: row.slice_host_id,
+            hostName: row.slice_host_name ?? '',
+            error: row.slice_error,
+            estimatedMin: row.slice_estimated_min,
+            filamentG: row.slice_filament_g == null ? null : Number(row.slice_filament_g),
+            processProfile: row.slice_process ?? '',
+            filamentProfile: row.slice_filament ?? '',
+          }
+        : null,
     modelMissing: row.model_missing === true,
     quantity: row.quantity,
     priority: row.priority,

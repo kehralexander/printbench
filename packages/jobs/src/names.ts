@@ -24,6 +24,7 @@ export const JOB = {
   maintReconcile: 'maint.reconcile',
   maintArchive: 'maint.archive',
   filamentCatalogSync: 'filament-catalog.sync',
+  printSlice: 'print.slice',
 } as const
 
 export type JobName = (typeof JOB)[keyof typeof JOB]
@@ -66,6 +67,8 @@ export const payloads = {
   [JOB.maintReconcile]: z.object({}).default({}),
   [JOB.maintArchive]: z.object({}).default({}),
   [JOB.filamentCatalogSync]: z.object({}).default({}),
+  /** The slice row says what to slice and for which printer. */
+  [JOB.printSlice]: z.object({ sliceId: z.string().uuid() }),
 } as const
 
 export type JobPayload<N extends JobName> = z.infer<(typeof payloads)[N]>
@@ -152,4 +155,10 @@ export const JOB_OPTIONS: Record<
    * import itself takes an advisory lock, so overlapping runs are harmless.
    */
   [JOB.filamentCatalogSync]: { concurrency: 1, priority: 3, policy: 'short' },
+  /*
+   * Someone is standing at the printer waiting for it, so it goes first, like a
+   * move. One at a time: a slicer uses every core and a lot of memory, and the
+   * worker is shared. `short` keyed by slice, so a double click queues one.
+   */
+  [JOB.printSlice]: { concurrency: 1, priority: 12, policy: 'short' },
 }

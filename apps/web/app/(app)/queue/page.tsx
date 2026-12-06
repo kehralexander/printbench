@@ -4,8 +4,12 @@ import type { Route } from 'next'
 import { ClipboardList } from 'lucide-react'
 import {
   can,
-  canSendToPrinter,
   describeFilaments,
+  fitsMachine,
+  getSlicerCatalog,
+  isMultiPlate,
+  plateLabel,
+  requestPrinterFit,
   formatEstimate,
   getSettings,
   heldForRequester,
@@ -25,7 +29,7 @@ import {
   type PrintRequestStatus,
 } from '@pb/core'
 import { getSessionUser } from '@pb/auth'
-import { getDb } from '@pb/db'
+import { getDb, schema } from '@pb/db'
 import { filamentOptions } from '@/lib/filament-options'
 import { spoolLoadTarget } from '@/lib/load-target'
 import { NotPermitted } from '@/components/shell/not-permitted'
@@ -50,6 +54,7 @@ import type {
   QueueRow,
   RowContext,
   SendTarget,
+  SliceOptions,
   SpoolBadge,
   SpoolShortfall,
 } from './request-row'
@@ -71,6 +76,13 @@ const FILTERS: { key: string; label: string; status?: PrintRequestStatus[] }[] =
   { key: 'cancelled', label: 'Cancelled', status: ['cancelled'] },
   { key: 'all', label: 'Everything' },
 ]
+
+/** "Plate 3: Lid" for a request printing one plate of a project. */
+function plateNameOf(request: PrintRequest): string | null {
+  if (request.plate == null) return null
+  const plate = request.filePlates?.find((candidate) => candidate.index === request.plate)
+  return plate ? plateLabel(plate) : `Plate ${request.plate}`
+}
 
 export default async function QueuePage({
   searchParams,
@@ -205,14 +217,45 @@ export default async function QueuePage({
 
   // Working the queue is a member's job; asking is open to anyone signed in.
   const canRun = can(policyUser, 'request:manage')
-  const sendTargets: SendTarget[] =
-    canRun && can(policyUser, 'printhost:send')
-      ? printers.map((printer) => ({
-          id: printer.id,
-          name: printer.name,
-          busy: printer.fresh && printer.status?.busy === true,
-        }))
-      : []
+  const canSendAny = canRun && can(policyUser, 'printhost:send')
+  // What each printer is and how it is sliced for, for the printer-aware rows.
+  const [fitHosts, catalog] = canSendAny
+    ? await Promise.all([
+        db
+          .select({
+            id: schema.printHosts.id,
+            name: schema.printHosts.name,
+            printerModel: schema.printHosts.printerModel,
+            slicing: schema.printHosts.slicing,
+          })
+          .from(schema.printHosts),
+        getSlicerCatalog(db),
+      ])
+    : [[], null]
+  const sliceOptions: Record<string, SliceOptions> = {}
+  for (const host of fitHosts) {
+    if (!host.slicing || !catalog) continue
+    const machine = host.slicing.machine
+    sliceOptions[host.id] = {
+      process: host.slicing.process,
+      filament: host.slicing.filament,
+      processes: catalog.processes.filter((p) => fitsMachine(p, machine)).map((p) => p.name),
+      filaments: catalog.filaments.filter((f) => fitsMachine(f, machine)).map((f) => f.name),
+    }
+  }
+  // Without a catalogue the worker has no slicer, so nothing can be sliced for.
+  const fitFor = (request: PrintRequest) =>
+    requestPrinterFit(
+      request,
+      fitHosts.map((host) => ({ ...host, slicing: sliceOptions[host.id] ? host.slicing : null })),
+    )
+  const sendTargets: SendTarget[] = canSendAny
+    ? printers.map((printer) => ({
+        id: printer.id,
+        name: printer.name,
+        busy: printer.fresh && printer.status?.busy === true,
+      }))
+    : []
   const empty = stats.waiting + stats.printing + stats.done + stats.cancelled === 0
 
   const rows: QueueRow[] = requests.map((request) => ({
@@ -252,10 +295,14 @@ export default async function QueuePage({
             invoiceNumber: request.invoiceNumber,
           }
         : null,
-    sendable:
-      request.modelFileId != null &&
-      request.filename != null &&
-      canSendToPrinter(request.filename.split('.').pop() ?? ''),
+    fit: (({ send, slice, needsSplit }) => ({ send, slice, needsSplit }))(fitFor(request)),
+    slice: request.slice,
+    plateName: plateNameOf(request),
+    // Labels of the plates it would split into, while it is a whole multi-plate project.
+    splitInto:
+      request.plate == null && isMultiPlate(request.filePlates)
+        ? request.filePlates!.map(plateLabel)
+        : null,
     shortfall: shortfalls.get(request.id) ?? null,
     spoolAfter: spoolAfter.get(request.id) ?? {},
     nextOn: nextOn.get(request.id) ?? [],
@@ -288,7 +335,14 @@ export default async function QueuePage({
   // loaded matches, or the most urgent request needs a different filament.
   const idleNotes = canRun ? hints.filter((hint) => !hint.ready || hint.swap) : []
   const loadTarget = canRun ? await spoolLoadTarget(db, policyUser) : null
-  const context: RowContext = { canRun, filaments, billing, sendTargets, loadTarget }
+  const context: RowContext = {
+    canRun,
+    filaments,
+    billing,
+    sendTargets,
+    sliceOptions,
+    loadTarget,
+  }
   // "for Alexander" on every row says nothing when every row is for Alexander.
   const showRequester =
     new Set(rows.map((row) => row.requestedBy?.trim().toLowerCase() ?? '')).size > 1

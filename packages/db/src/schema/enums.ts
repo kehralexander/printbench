@@ -86,6 +86,12 @@ export const printHostProtocol = pgEnum('print_host_protocol', [
   'kx-bridge',
 ])
 
+/**
+ * Where a print-time slice is. `failed` is final: a slicer that refused a file
+ * once refuses it again, so nothing retries it on its own.
+ */
+export const sliceStatus = pgEnum('slice_status', ['queued', 'slicing', 'done', 'failed'])
+
 export const listKind = pgEnum('list_kind', ['normal', 'liked'])
 
 /**

@@ -7,12 +7,15 @@ import {
   assertCan,
   decryptSecret,
   encryptSecret,
+  fitsMachine,
+  getSlicerCatalog,
+  validateHostSlicing,
   isValidEndpoint,
   probeHost,
   type PrintHostProtocol,
 } from '@pb/core'
 import { requireUser } from '@pb/auth'
-import { getDb, schema } from '@pb/db'
+import { getDb, schema, type HostSlicing } from '@pb/db'
 import { audit } from '@/lib/audit'
 
 type Result = { ok: true } | { ok: false; error: string }
@@ -27,6 +30,10 @@ export interface PrintHostInput {
   watts?: number | null
   /** Wear and depreciation per printing hour. Null uses the pricing default. */
   hourlyRate?: number | null
+  /** As slicers write it into G-code; what keeps G-code for another machine off this one. */
+  printerModel?: string | null
+  /** Slicer profiles for print-time slicing; null when it is not sliced for. */
+  slicing?: HostSlicing | null
 }
 
 async function requireAdmin() {
@@ -60,6 +67,20 @@ function validate(input: PrintHostInput): string | null {
   return null
 }
 
+/** The model and slicing columns, only for the fields the caller sent. */
+async function machine(input: PrintHostInput): Promise<string | Record<string, unknown>> {
+  const out: Record<string, unknown> = {}
+  if (input.slicing !== undefined) {
+    if (input.slicing) {
+      const problem = validateHostSlicing(await getSlicerCatalog(getDb()), input.slicing)
+      if (problem) return problem
+    }
+    out.slicing = input.slicing
+  }
+  if (input.printerModel !== undefined) out.printerModel = input.printerModel?.trim() || null
+  return out
+}
+
 /** The rate columns, only for the fields the caller sent: undefined leaves them alone. */
 function rates(input: PrintHostInput) {
   return {
@@ -79,6 +100,8 @@ export async function createPrintHost(input: PrintHostInput): Promise<Result> {
 
     const problem = validate(input)
     if (problem) return { ok: false, error: problem }
+    const model = await machine(input)
+    if (typeof model === 'string') return { ok: false, error: model }
 
     const [created] = await getDb()
       .insert(schema.printHosts)
@@ -89,6 +112,7 @@ export async function createPrintHost(input: PrintHostInput): Promise<Result> {
         // Encrypted at rest: a database dump should not hand over every printer.
         credentials: input.apiKey ? encryptSecret(input.apiKey) : null,
         ...rates(input),
+        ...model,
       })
       .returning({ id: schema.printHosts.id })
 
@@ -114,12 +138,15 @@ export async function updatePrintHost(id: string, input: PrintHostInput): Promis
 
     const problem = validate(input)
     if (problem) return { ok: false, error: problem }
+    const model = await machine(input)
+    if (typeof model === 'string') return { ok: false, error: model }
 
     const updates: Record<string, unknown> = {
       name: input.name.trim(),
       protocol: input.protocol,
       endpoint: input.endpoint.trim().replace(/\/+$/, ''),
       ...rates(input),
+      ...model,
       updatedAt: new Date(),
     }
 
@@ -149,6 +176,8 @@ export async function updatePrintHost(id: string, input: PrintHostInput): Promis
         apiKeyChanged: input.apiKey !== undefined,
         watts: input.watts,
         hourlyRate: input.hourlyRate,
+        printerModel: input.printerModel,
+        slicing: input.slicing ? `${input.slicing.machine}` : input.slicing,
       },
     )
 
@@ -225,5 +254,22 @@ export async function testPrintHost(id: string): Promise<ProbeResult> {
   } catch (error) {
     if (error instanceof PolicyError) return { ok: false, error: 'Not permitted.' }
     return { ok: false, error: 'Could not reach the printer.' }
+  }
+}
+
+/** The process and filament profiles made for one machine, for the printer form. */
+export async function slicerProfilesFor(
+  machineName: string,
+): Promise<{ processes: string[]; filaments: string[] } | null> {
+  try {
+    await requireAdmin()
+    const catalog = await getSlicerCatalog(getDb())
+    if (!catalog) return null
+    return {
+      processes: catalog.processes.filter((p) => fitsMachine(p, machineName)).map((p) => p.name),
+      filaments: catalog.filaments.filter((f) => fitsMachine(f, machineName)).map((f) => f.name),
+    }
+  } catch {
+    return null
   }
 }

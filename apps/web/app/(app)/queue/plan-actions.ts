@@ -16,6 +16,7 @@ import {
   planQueue,
   printerSnapshots,
   reorderRequests,
+  requestPrinterFit,
   spoolmanEnabled,
   updateSettings,
   type Availability,
@@ -28,7 +29,7 @@ import {
   type WantedFilament,
 } from '@pb/core'
 import { requireUser } from '@pb/auth'
-import { getDb } from '@pb/db'
+import { getDb, schema } from '@pb/db'
 import { audit } from '@/lib/audit'
 
 /** How far ahead the schedule is laid out; a queue longer than this is planned as if always around past it. */
@@ -111,6 +112,23 @@ export async function previewQueuePlan(): Promise<PlanPreview> {
     ])
     const now = Date.now()
 
+    // Printer-aware: a request sliced for one printer, or one model, plans only there.
+    const hosts = await db
+      .select({
+        id: schema.printHosts.id,
+        name: schema.printHosts.name,
+        printerModel: schema.printHosts.printerModel,
+        slicing: schema.printHosts.slicing,
+      })
+      .from(schema.printHosts)
+    const onlyOn = (request: (typeof open)[number]) => {
+      // Slicing again for another printer is possible, but the plan follows
+      // the slice there is.
+      if (request.slice && request.slice.status !== 'failed') return [request.slice.hostId]
+      const fit = requestPrinterFit(request, hosts)
+      return fit.refused.length > 0 ? [...new Set([...fit.send, ...fit.slice])] : null
+    }
+
     const queue: PlanRequest[] = open.map((request) => ({
       id: request.id,
       title: request.title,
@@ -123,6 +141,7 @@ export async function previewQueuePlan(): Promise<PlanPreview> {
       priority: request.priority,
       dueAt: request.dueAt?.getTime() ?? null,
       createdAt: request.createdAt.getTime(),
+      onlyOn: onlyOn(request),
       held:
         heldForRequester(
           {

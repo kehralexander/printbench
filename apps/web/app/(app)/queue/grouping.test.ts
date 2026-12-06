@@ -47,6 +47,14 @@ describe('partName', () => {
     expect(partName(row('a', { filename: 'Lid_PLA_0.16_1h18m16s.gcode' }))).toBe('Lid')
   })
 
+  it('names a plate of a project by its plate, since the plates share one file', () => {
+    expect(
+      partName(
+        row('a', { filename: 'Dispenser.3mf', plateName: 'Plate 3: Lid', title: 'x · Lid' }),
+      ),
+    ).toBe('Plate 3: Lid')
+  })
+
   it('falls back to a title that says more than the model name', () => {
     expect(partName(row('a', { title: 'Spare lid' }))).toBe('Spare lid')
   })

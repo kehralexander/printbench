@@ -4,6 +4,7 @@ import { logPrint } from './print-service'
 import type { PrinterStatus } from './printer-status'
 import { logPrintWithUsage, plateFilamentG, queueUsage } from './request-service'
 import type { RequestFilament } from './request-filaments'
+import { sliceSourceByRemoteName } from '../slicing/slice-service'
 
 /**
  * Turning printer status into history and queue progress.
@@ -70,6 +71,9 @@ export async function matchLibraryFile(
 ): Promise<LibraryFile | null> {
   const name = printerFilename.split('/').pop()?.trim().toLowerCase()
   if (!name) return null
+  // A slice made here is printed under a name of its own; it stands for its 3MF.
+  const slice = await sliceSourceByRemoteName(db, printerFilename)
+  const sliceFileId = slice?.modelFileId ?? null
   const rows = await db.execute<{
     model_id: string
     file_id: string
@@ -82,9 +86,11 @@ export async function matchLibraryFile(
     FROM model_files f
     JOIN models m ON m.id = f.model_id
     WHERE f.missing_at IS NULL AND m.missing_at IS NULL
-      AND f.category = 'slicer'
-      AND lower(regexp_replace(f.filename, '^.*/', '')) = ${name}
-    ORDER BY EXISTS (
+      AND (f.id = ${sliceFileId}
+           OR (f.category = 'slicer'
+               AND lower(regexp_replace(f.filename, '^.*/', '')) = ${name}))
+    ORDER BY (f.id = ${sliceFileId}) IS TRUE DESC,
+             EXISTS (
                SELECT 1 FROM print_requests r
                WHERE r.model_file_id = f.id AND r.status IN ('requested', 'printing')
              ) DESC,

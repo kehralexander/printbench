@@ -2,7 +2,7 @@ import Link from 'next/link'
 import { asc, desc, sql } from 'drizzle-orm'
 import { Activity } from 'lucide-react'
 import { getSessionUser } from '@pb/auth'
-import { can, getSettings } from '@pb/core'
+import { can, getSettings, getSlicerCatalog } from '@pb/core'
 import { getDb, schema } from '@pb/db'
 import { PageHeader } from '@/components/shell/page-header'
 import { NotPermitted } from '@/components/shell/not-permitted'
@@ -51,12 +51,23 @@ export default async function PrintersPage({
       lastSeenOk: schema.printHosts.lastSeenOk,
       watts: schema.printHosts.watts,
       hourlyRate: schema.printHosts.hourlyRate,
+      printerModel: schema.printHosts.printerModel,
+      slicing: schema.printHosts.slicing,
     })
     .from(schema.printHosts)
     .orderBy(...order)
 
   // Only for writing the machine rate in the instance's currency.
   const { pricing } = await getSettings(getDb())
+  // The machines the worker's slicer knows; null when it has none set up.
+  const catalog = await getSlicerCatalog(getDb())
+  const machines =
+    catalog?.machines.map((machine) => ({
+      name: machine.name,
+      printerModel: machine.printerModel,
+      defaultProcess: machine.defaultProcess,
+      defaultFilament: machine.defaultFilament,
+    })) ?? null
 
   return (
     <>
@@ -72,7 +83,7 @@ export default async function PrintersPage({
               </Link>
             </Button>
             {/* The empty state offers the same button. */}
-            {hosts.length > 0 && <AddPrinterButton />}
+            {hosts.length > 0 && <AddPrinterButton machines={machines} />}
           </>
         }
       />
@@ -83,6 +94,7 @@ export default async function PrintersPage({
 
       <PrinterList
         currency={pricing.currency}
+        machines={machines}
         hosts={hosts.map((host) => ({
           id: host.id,
           name: host.name,
@@ -93,6 +105,8 @@ export default async function PrintersPage({
           lastSeenOk: host.lastSeenOk?.toISOString() ?? null,
           watts: host.watts,
           hourlyRate: host.hourlyRate == null ? null : Number(host.hourlyRate),
+          printerModel: host.printerModel,
+          slicing: host.slicing,
         }))}
       />
     </>

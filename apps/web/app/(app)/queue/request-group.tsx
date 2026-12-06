@@ -13,6 +13,7 @@ import {
   PRICE_LABEL,
   RequestPart,
   RequestThumb,
+  canSendRow,
   describeRequest,
   dragProps,
   type QueueRow,
@@ -86,8 +87,8 @@ export function RequestGroup({
   const status = statuses.size === 1 ? [...statuses][0]! : null
   const held = rows.some((row) => row.held === 'quote' && row.status === 'requested')
 
-  const next = waiting.find((row) => row.sendable && row.filename)
-  const canSend = context.canRun && next != null && context.sendTargets.length > 0
+  const next = waiting.find((row) => canSendRow(row, context.sendTargets))
+  const canSend = context.canRun && next != null
 
   return (
     <section
@@ -144,10 +145,9 @@ export function RequestGroup({
           {held && <Badge tone="warning">Awaiting answer</Badge>}
           {canSend && (
             <SendButton
-              requestId={next.id}
-              title={next.title}
-              filename={next.filename!}
+              request={next}
               targets={context.sendTargets}
+              sliceOptions={context.sliceOptions}
               disabled={false}
               onError={setError}
               variant="secondary"

@@ -9,6 +9,8 @@ import {
   decryptSecret,
   describeSlot,
   gcodePaints,
+  getSliceStore,
+  sameModel,
   planSlots,
   readKxSlots,
   resolveLibraryLocation,
@@ -132,53 +134,134 @@ export async function sendFileToPrinter(
       return { ok: false, error: 'That file is too large to send to a printer.' }
     }
 
+    // G-code made for one machine goes to that machine's kind only.
+    const fileModel = (row.file.slicerMeta as { printerModel?: unknown } | null)?.printerModel
+    if (typeof fileModel === 'string' && sameModel(fileModel, host.printerModel) === false) {
+      return {
+        ok: false,
+        error: `That file was sliced for ${fileModel}, and ${host.name} is ${host.printerModel}.`,
+      }
+    }
+
     const data = await readAll(storage, relativePath)
     const filename = row.file.filename.split('/').pop() ?? 'print.gcode'
 
-    const config: PrintHostConfig = {
-      id: host.id,
-      name: host.name,
-      protocol: host.protocol,
-      endpoint: host.endpoint,
-      apiKey: decryptSecret(host.credentials),
-    }
-
-    let result: HostSendResult
-    let startedOn: string | null = null
-    if (config.protocol === 'kx-bridge' && startPrint) {
-      const started = await startOnSlots(config, { filename, data }, options)
-      if ('choose' in started) {
-        return { ok: false, error: started.error, choose: started.choose }
-      }
-      result = started.result
-      startedOn = started.startedOn
-    } else {
-      result = await sendToPrinter(config, { filename, data }, { startPrint })
-    }
-
-    await audit(
-      user,
-      'model.sent_to_printer',
-      { type: 'model', id: row.model.publicId, label: row.model.name },
-      {
-        printer: host.name,
-        file: filename,
-        startPrint,
-        slots: startedOn ?? undefined,
-        error: result.ok ? undefined : result.error,
-      },
-    )
-    if (!result.ok) return { ok: false, error: result.error ?? 'The printer refused the file.' }
-
-    return {
-      ok: true,
-      message: startPrint
-        ? `Sent to ${host.name} and started${startedOn ? ` on ${startedOn}` : ''}.`
-        : `Sent to ${host.name}. Start it from the printer.`,
-    }
+    return await deliver(user, host, { filename, data }, startPrint, options, {
+      type: 'model',
+      id: row.model.publicId,
+      label: row.model.name,
+    })
   } catch (error) {
     if (error instanceof PolicyError) return { ok: false, error: 'Not permitted.' }
     return { ok: false, error: 'Could not send the file.' }
+  }
+}
+
+/**
+ * Uploads a print-time slice to the printer it was sliced for, and to no
+ * other: its G-code has that machine's start code and bed in it.
+ */
+export async function sendSliceToPrinter(
+  sliceId: string,
+  hostId: string,
+  startPrint: boolean,
+  options: {
+    slots?: SlotAssignment[]
+    wanted?: readonly ToolWish[] | WantedFilament | null
+  } = {},
+): Promise<SendResult> {
+  try {
+    const user = await requireUser()
+    assertCan(
+      { id: user.id, role: user.role ?? null, banned: user.banned ?? false },
+      'printhost:send',
+    )
+    const db = getDb()
+    const [slice] = await db
+      .select()
+      .from(schema.printSlices)
+      .where(eq(schema.printSlices.id, sliceId))
+      .limit(1)
+    if (!slice) return { ok: false, error: 'That slice is gone. Slice it again.' }
+    if (slice.hostId !== hostId) {
+      return {
+        ok: false,
+        error: 'That was sliced for another printer. Slice it again for this one.',
+      }
+    }
+    if (slice.status !== 'done' || !slice.gcodeKey) {
+      return { ok: false, error: 'It has not finished slicing yet.' }
+    }
+    const [host] = await db
+      .select()
+      .from(schema.printHosts)
+      .where(eq(schema.printHosts.id, hostId))
+      .limit(1)
+    if (!host) return { ok: false, error: 'That printer is no longer configured.' }
+
+    const stored = await getSliceStore().read(slice.gcodeKey)
+    if (!stored) return { ok: false, error: 'The sliced file is gone. Slice it again.' }
+    const data = new Uint8Array(new ArrayBuffer(stored.byteLength))
+    data.set(stored)
+
+    return await deliver(user, host, { filename: slice.remoteName, data }, startPrint, options, {
+      type: 'model',
+      id: slice.modelFileId ?? slice.id,
+      label: slice.remoteName,
+    })
+  } catch (error) {
+    if (error instanceof PolicyError) return { ok: false, error: 'Not permitted.' }
+    return { ok: false, error: 'Could not send the sliced file.' }
+  }
+}
+
+/** The upload and start, once it is settled what goes to which printer. */
+async function deliver(
+  user: Awaited<ReturnType<typeof requireUser>>,
+  host: typeof schema.printHosts.$inferSelect,
+  { filename, data }: { filename: string; data: Uint8Array<ArrayBuffer> },
+  startPrint: boolean,
+  options: {
+    slots?: SlotAssignment[]
+    wanted?: readonly ToolWish[] | WantedFilament | null
+  },
+  target: { type: string; id: string; label: string },
+): Promise<SendResult> {
+  const config: PrintHostConfig = {
+    id: host.id,
+    name: host.name,
+    protocol: host.protocol,
+    endpoint: host.endpoint,
+    apiKey: decryptSecret(host.credentials),
+  }
+
+  let result: HostSendResult
+  let startedOn: string | null = null
+  if (config.protocol === 'kx-bridge' && startPrint) {
+    const started = await startOnSlots(config, { filename, data }, options)
+    if ('choose' in started) {
+      return { ok: false, error: started.error, choose: started.choose }
+    }
+    result = started.result
+    startedOn = started.startedOn
+  } else {
+    result = await sendToPrinter(config, { filename, data }, { startPrint })
+  }
+
+  await audit(user, 'model.sent_to_printer', target, {
+    printer: host.name,
+    file: filename,
+    startPrint,
+    slots: startedOn ?? undefined,
+    error: result.ok ? undefined : result.error,
+  })
+  if (!result.ok) return { ok: false, error: result.error ?? 'The printer refused the file.' }
+
+  return {
+    ok: true,
+    message: startPrint
+      ? `Sent to ${host.name} and started${startedOn ? ` on ${startedOn}` : ''}.`
+      : `Sent to ${host.name}. Start it from the printer.`,
   }
 }
 

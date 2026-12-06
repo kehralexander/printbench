@@ -44,6 +44,11 @@ export interface PlanRequest {
   createdAt: number
   /** Waiting on its requester, so it cannot be started; kept at the end. */
   held: boolean
+  /**
+   * The printers it may go to, by id, when not every one: G-code sliced for
+   * one printer or one model prints nowhere else. Absent is any.
+   */
+  onlyOn?: string[] | null
 }
 
 export interface PlanPrinter {
@@ -229,6 +234,7 @@ function improve(
  * ------------------------------------------------------------------ */
 
 interface Machine {
+  id: string
   name: string | null
   /** Whether the printer says what it has loaded; one that does not takes the head of the queue. */
   reportsSlots: boolean
@@ -251,6 +257,7 @@ function machinesFor(
   const machines: Machine[] = (
     printers.length > 0 ? printers : [{ id: '', name: '', slots: [], freeAt: now }]
   ).map((printer) => ({
+    id: printer.id,
     name: printer.name || null,
     reportsSlots: printer.slots.length > 0,
     slots: printer.slots.map((slot) => ({ ...slot })),
@@ -274,9 +281,16 @@ function named(request: PlanRequest): WantedFilament[] {
   return request.filaments.filter(namesFilament)
 }
 
-/** Whether a printer can take it: enough slots, unless no printer has enough. */
-function fits(machine: Machine, request: PlanRequest, widest: number): boolean {
+/**
+ * Whether a printer can take it: one it may print on, with enough slots. When
+ * no printer qualifies the rule is dropped rather than leaving it unplanned, the
+ * same as for a print wider than any printer.
+ */
+function fits(machine: Machine, request: PlanRequest, machines: Machine[]): boolean {
+  const allowed = (candidate: Machine) => !request.onlyOn || request.onlyOn.includes(candidate.id)
+  if (!allowed(machine) && machines.some(allowed)) return false
   const colours = named(request).length
+  const widest = Math.max(...machines.map((candidate) => candidate.capacity))
   return colours <= machine.capacity || colours > widest
 }
 
@@ -391,7 +405,6 @@ function simulate(
   const { now, windows } = options
   const defaultMinutes = options.defaultMinutes ?? DEFAULT_MINUTES
   const { machines, runningEnds } = machinesFor(queue, printers, now)
-  const widest = Math.max(...machines.map((machine) => machine.capacity))
 
   const steps = new Map<string, PlannedStep>()
   for (const request of order.filter((r) => r.status === 'printing')) {
@@ -416,7 +429,7 @@ function simulate(
   while (order.some((request) => (pending.get(request.id) ?? 0) > 0)) {
     const { machine, at: start } = nextMachine(machines, windows)
     const open = order.filter(
-      (request) => (pending.get(request.id) ?? 0) > 0 && fits(machine, request, widest),
+      (request) => (pending.get(request.id) ?? 0) > 0 && fits(machine, request, machines),
     )
     if (open.length === 0) {
       if (machines.length === 1 || ++stalls > order.length * machines.length) break
@@ -508,7 +521,6 @@ function greedyOrder(
   const { now, windows } = options
   const defaultMinutes = options.defaultMinutes ?? DEFAULT_MINUTES
   const { machines } = machinesFor(queue, printers, now)
-  const widest = Math.max(...machines.map((machine) => machine.capacity))
   const all = [...running, ...waiting]
   const pending = new Map(all.map((request) => [request.id, toStart(request)]))
   const position = new Map(waiting.map((request, index) => [request.id, index]))
@@ -518,7 +530,7 @@ function greedyOrder(
   while (all.some((request) => (pending.get(request.id) ?? 0) > 0)) {
     const { machine, at: start } = nextMachine(machines, windows)
     const open = all.filter(
-      (request) => (pending.get(request.id) ?? 0) > 0 && fits(machine, request, widest),
+      (request) => (pending.get(request.id) ?? 0) > 0 && fits(machine, request, machines),
     )
     if (open.length === 0) {
       if (machines.length === 1 || ++stalls > all.length * machines.length) break

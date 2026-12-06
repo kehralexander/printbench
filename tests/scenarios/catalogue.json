@@ -36,6 +36,7 @@
     "core/schedule",
     "core/security",
     "core/slicer-metadata",
+    "core/slicing",
     "core/source-network",
     "core/spool-change",
     "core/spoolman",
@@ -437,6 +438,22 @@
       "tier": "nightly",
       "deployments": ["compose"],
       "source": "admin/printers.md"
+    },
+    {
+      "id": "PRINTER-002",
+      "title": "I send a queued 3MF to a printer: it is sliced for that printer, and only prints there",
+      "persona": "member",
+      "tier": "nightly",
+      "deployments": ["compose"],
+      "source": "guide/print-queue.md"
+    },
+    {
+      "id": "PRINTER-003",
+      "title": "I queue a 3MF with several plates: each plate becomes its own request, sliced and printed on its own",
+      "persona": "member",
+      "tier": "nightly",
+      "deployments": ["compose"],
+      "source": "guide/print-queue.md"
     },
     {
       "id": "QUEUE-001",

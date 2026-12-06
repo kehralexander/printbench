@@ -3,6 +3,7 @@ import { getDb } from '@pb/db'
 import {
   PARSABLE_SLICER_EXTENSIONS,
   SLICER_META_VERSION,
+  PLATES_VERSION,
   SYSTEM_ACTOR,
   derivedWorkFileSql,
   getSettings,
@@ -30,6 +31,7 @@ const RECONCILE_BATCH = 500
 
 export async function handleMaintReconcile(): Promise<void> {
   await requeueSlicerMeta()
+  await requeuePlates()
 
   const db = getDb()
   const queue = getQueue()
@@ -96,6 +98,31 @@ async function requeueSlicerMeta(): Promise<void> {
     { singletonKey: (payload) => payload.fileId },
   )
   console.log(`[maint] queued ${due.rows.length} sliced files to read`)
+}
+
+/**
+ * The same backfill for the plates of 3MF projects: files from before the
+ * plate reader, and all of them again when PLATES_VERSION is bumped.
+ */
+async function requeuePlates(): Promise<void> {
+  const due = await getDb().execute<{ id: string }>(sql`
+    SELECT f.id
+    FROM model_files f
+    WHERE f.missing_at IS NULL
+      AND lower(f.extension) = '3mf'
+      AND f.plates_version IS DISTINCT FROM ${PLATES_VERSION}
+      AND f.analysis_state <> 'pending'
+    ORDER BY f.created_at
+    LIMIT ${RECONCILE_BATCH}`)
+
+  if (due.rows.length === 0) return
+
+  await getQueue().sendMany(
+    JOB.fileSlicerMeta,
+    due.rows.map((row) => ({ fileId: row.id })),
+    { singletonKey: (payload) => payload.fileId },
+  )
+  console.log(`[maint] queued ${due.rows.length} 3MF projects to read for plates`)
 }
 
 export async function handleMaintArchive(): Promise<void> {

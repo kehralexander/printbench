@@ -156,6 +156,14 @@ export const modelFiles = pgTable(
      */
     slicerMetaVersion: integer('slicer_meta_version'),
     slicerMetaError: text('slicer_meta_error'),
+    /**
+     * The plates of a slicer project (3MF), each sliced and printed on its
+     * own; plates with nothing on them are left out. An empty list is a 3MF
+     * that is not a project, or one that could not be read. Null until read.
+     */
+    plates: jsonb('plates').$type<ProjectPlate[]>(),
+    /** PLATES_VERSION of the reader that filled plates; null when due again. */
+    platesVersion: integer('plates_version'),
 
     lastSeenAt: timestamp('last_seen_at', { withTimezone: true })
       .notNull()
@@ -194,3 +202,13 @@ export const modelExclusions = pgTable(
   },
   (t) => [primaryKey({ columns: [t.libraryId, t.path] })],
 )
+
+/** One plate of a slicer project, as model_settings.config lists it. */
+export interface ProjectPlate {
+  /** The slicer's own plate number, from 1. */
+  index: number
+  /** What the designer called it; often empty. */
+  name: string | null
+  /** The names of the objects on it, for telling unnamed plates apart. */
+  objects: string[]
+}

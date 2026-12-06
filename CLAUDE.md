@@ -93,4 +93,4 @@ npm run db:generate                # regenerate migration after editing the Driz
 ## More detail
 
 `docs/deployment.md`, `docs/s3-storage.md`, `docs/model-imports.md`, `docs/model-packages.md`,
-`docs/worker-memory.md`, `docs/filament-catalog.md` (bundled offline filament data; refreshed per release). User-facing docs live at https://docs.printbench.app (separate repo).
+`docs/worker-memory.md`, `docs/slicing.md` (print-time slicing via an external slicer CLI), `docs/filament-catalog.md` (bundled offline filament data; refreshed per release). User-facing docs live at https://docs.printbench.app (separate repo).

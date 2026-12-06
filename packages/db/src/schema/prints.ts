@@ -11,7 +11,7 @@ import {
   uuid,
   uniqueIndex,
 } from 'drizzle-orm/pg-core'
-import { bedAdhesion, nozzleType, printHostProtocol, printStatus } from './enums'
+import { bedAdhesion, nozzleType, printHostProtocol, printStatus, sliceStatus } from './enums'
 import { user } from './auth'
 
 /**
@@ -95,6 +95,14 @@ export const printHosts = pgTable('print_hosts', {
   hourlyRate: numeric('hourly_rate', { precision: 10, scale: 2 }),
   lastSeenOk: timestamp('last_seen_ok', { withTimezone: true }),
   /**
+   * The machine as slicers name it in G-code (`; printer_model = …`), e.g.
+   * "Anycubic Kobra X". What decides whether a file sliced elsewhere may print
+   * here. Null is unknown, and refuses nothing.
+   */
+  printerModel: text('printer_model'),
+  /** The slicer profiles this printer is sliced with at print time; null when it is not. */
+  slicing: jsonb('slicing').$type<HostSlicing>(),
+  /**
    * The last status the worker read, and when. Lets the queue show live times
    * without waiting on a printer that may be switched off.
    */
@@ -144,3 +152,73 @@ export const printerJobs = pgTable(
   },
   (t) => [index('printer_jobs_host_idx').on(t.hostId, t.startedAt)],
 )
+
+/** Profile names from the slicer's catalogue, as picked on the Printers page. */
+export interface HostSlicing {
+  machine: string
+  /** The process profile used unless someone picks another when slicing. */
+  process: string
+  filament: string
+}
+
+/**
+ * A 3MF sliced for one printer at print time.
+ *
+ * Bound to the printer it was sliced for: the G-code has that machine's start
+ * code, bed and nozzle in it, and goes nowhere else. The G-code itself lives in
+ * DATA_DIR/sliced, not in the library, which may be read-only and is the
+ * user's own folder in any case.
+ */
+export const printSlices = pgTable(
+  'print_slices',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    /** The 3MF that was sliced. */
+    modelFileId: uuid('model_file_id'),
+    /** The queue request it was sliced for, when there was one. Soft, like printer_jobs'. */
+    requestId: uuid('request_id'),
+    hostId: uuid('host_id')
+      .notNull()
+      .references(() => printHosts.id, { onDelete: 'cascade' }),
+    /** The project plate sliced, from 1; null slices plate 1 of a one-plate file. */
+    plate: integer('plate'),
+    machineProfile: text('machine_profile').notNull(),
+    processProfile: text('process_profile').notNull(),
+    filamentProfile: text('filament_profile').notNull(),
+    status: sliceStatus('status').notNull().default('queued'),
+    /** The slicer's own words, when it failed. */
+    error: text('error'),
+    /** Under DATA_DIR/sliced; set once it is done. */
+    gcodeKey: text('gcode_key'),
+    /**
+     * The name it is uploaded under. Unique, so the printer tracker can tell
+     * this slice's job from any other file of the same model.
+     */
+    remoteName: text('remote_name').notNull(),
+    sizeBytes: integer('size_bytes'),
+    estimatedMin: integer('estimated_min'),
+    filamentG: numeric('filament_g', { precision: 10, scale: 2 }),
+    /** As the G-code names it; checked against the machine profile's. */
+    printerModel: text('printer_model'),
+    slicerVersion: text('slicer_version'),
+    createdBy: text('created_by').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+  },
+  (t) => [
+    index('print_slices_request_idx').on(t.requestId),
+    uniqueIndex('print_slices_remote_name_idx').on(t.remoteName),
+  ],
+)
+
+/**
+ * What the worker found in the slicer's profile folder: one row, replaced on
+ * every boot. Derived data, so not backed up. The web reads it to offer
+ * profiles without ever touching the slicer's files.
+ */
+export const slicerCatalog = pgTable('slicer_catalog', {
+  id: text('id').primaryKey(),
+  data: jsonb('data').notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})

@@ -28,6 +28,7 @@
     "@pb/filament-catalog": "*",
     "cron-parser": "^5.10.6",
     "drizzle-orm": "^0.45.4",
+    "fflate": "^0.8.3",
     "nanoid": "^6.0.2",
     "zod": "^4.6.7"
   }

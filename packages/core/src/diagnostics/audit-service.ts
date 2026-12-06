@@ -90,6 +90,8 @@ export const AUDIT_ACTIONS = {
   'request.deleted': 'Removed a print request',
   'request.reordered': 'Reordered the print queue',
   'request.shared': 'Made a status link for a request',
+  'request.sliced': 'Sliced a request for a printer',
+  'request.split': 'Split a request into one per plate',
   'request.quoted': 'Quoted a price for a request',
   'request.price_status': 'Changed where a request’s price stands',
   'request.payment_recorded': 'Recorded a payment',

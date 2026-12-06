@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { Check, ClipboardList, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Field } from '@/components/ui/field'
 import { Select } from '@/components/ui/select'
@@ -50,7 +51,13 @@ export function QueueButton({
   /** Requests already open against this model. */
   openCount: number
   /** Printable files: sliced plates and meshes. */
-  files: { id: string; filename: string; category: 'model' | 'slicer' }[]
+  files: {
+    id: string
+    filename: string
+    category: 'model' | 'slicer'
+    /** The plates of a multi-plate project, labelled; null otherwise. */
+    plates: string[] | null
+  }[]
   filaments: FilamentOption[]
   /** The file to queue, when the button belongs to one plate. */
   fileId?: string
@@ -60,8 +67,10 @@ export function QueueButton({
   const router = useRouter()
   const sliced = files.filter((file) => file.category === 'slicer')
   const meshes = files.filter((file) => file.category === 'model')
-  // The only sliced plate is almost certainly the one to print.
-  const defaultFile = presetFileId ?? (sliced.length === 1 ? sliced[0]!.id : '')
+  // The only sliced plate is almost certainly the one to print, and the only
+  // file certainly is: without it a project could be neither split nor sliced.
+  const defaultFile =
+    presetFileId ?? (sliced.length === 1 ? sliced[0]!.id : files.length === 1 ? files[0]!.id : '')
 
   const [open, setOpen] = useState(false)
   const [requestedBy, setRequestedBy] = useState('')
@@ -72,6 +81,8 @@ export function QueueButton({
   /** Which file's tools the rows show, so a slow answer for an earlier choice is dropped. */
   const toolsFor = useRef<string | null>(null)
   const [notes, setNotes] = useState('')
+  const [perPlate, setPerPlate] = useState(true)
+  const plates = files.find((file) => file.id === fileId)?.plates ?? null
   const [estimate, setEstimate] = useState('')
   const [hint, setHint] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -105,6 +116,7 @@ export function QueueButton({
     setFilamentRows([filamentValue()])
     setPickerKey((key) => key + 1)
     setNotes('')
+    setPerPlate(true)
     setEstimate('')
     setHint(null)
     setError(null)
@@ -129,7 +141,9 @@ export function QueueButton({
         notes: notes.trim() || null,
         modelFileId: fileId || null,
         filaments: filamentsInput(filamentRows),
-        estimatedMin: minutes,
+        // One plate's time is not the project's: each plate gets its own once sliced.
+        estimatedMin: plates && perPlate ? null : minutes,
+        perPlate: !!plates && perPlate,
       })
 
       if (!result.ok) {
@@ -243,6 +257,24 @@ export function QueueButton({
                 )}
               </Select>
             </Field>
+          )}
+
+          {plates && (
+            <label className="flex cursor-pointer items-start gap-3">
+              <Checkbox
+                checked={perPlate}
+                onChange={(event) => setPerPlate(event.target.checked)}
+                className="mt-0.5"
+              />
+              <span className="text-sm">
+                <span className="font-medium">One request per plate ({plates.length})</span>
+                <span className="block text-xs text-[var(--color-ink-muted)]">
+                  Each plate is sliced, printed and ticked off on its own:{' '}
+                  {plates.slice(0, 4).join('; ')}
+                  {plates.length > 4 && `; and ${plates.length - 4} more`}.
+                </span>
+              </span>
+            </label>
           )}
 
           <FilamentRows

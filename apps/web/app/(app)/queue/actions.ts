@@ -25,7 +25,11 @@ import {
   type RequestFilamentInput,
   type RequestQuote,
   can,
-  canSendToPrinter,
+  SliceValidationError,
+  createSlice,
+  getSlice,
+  getSliceStore,
+  requestPrinterFit,
   clearQueueOrder,
   reorderRequests,
   requestShareToken,
@@ -35,6 +39,7 @@ import {
   deleteRequest,
   getRequest,
   linkRequest,
+  splitRequestByPlate,
   parseRequestLines,
   quickSearch,
   readPrinterStatus,
@@ -51,8 +56,13 @@ import {
 import { requireUser } from '@pb/auth'
 import { getDb, schema } from '@pb/db'
 import { and, eq, inArray, isNull } from 'drizzle-orm'
+import { getStartedQueue, JOB } from '@pb/jobs'
 import { audit } from '@/lib/audit'
-import { sendFileToPrinter, type SendResult } from '../models/[publicId]/send-actions'
+import {
+  sendFileToPrinter,
+  sendSliceToPrinter,
+  type SendResult,
+} from '../models/[publicId]/send-actions'
 
 type Result = { ok: true } | { ok: false; error: string }
 
@@ -174,6 +184,8 @@ export async function addModelToQueue(input: {
   modelFileId?: string | null
   /** Minutes per print; omitted lets the queue suggest one. */
   estimatedMin?: number | null
+  /** A project of several plates becomes one request per plate. */
+  perPlate?: boolean
 }): Promise<Result> {
   try {
     const user = await requireUser()
@@ -184,7 +196,7 @@ export async function addModelToQueue(input: {
 
     const requestedBy = input.requestedBy?.trim() || null
 
-    await createRequest(
+    const created = await createRequest(
       getDb(),
       {
         title: input.title,
@@ -199,6 +211,8 @@ export async function addModelToQueue(input: {
       },
       user.id,
     )
+    const plates = input.perPlate ? await platesOf(input.modelFileId) : 0
+    if (plates > 1) await splitRequestByPlate(getDb(), created.id)
     await audit(
       user,
       'request.created',
@@ -206,6 +220,7 @@ export async function addModelToQueue(input: {
       {
         quantity: input.quantity ?? 1,
         requestedFor: requestedBy ?? undefined,
+        plates: plates > 1 ? plates : undefined,
       },
     )
 
@@ -216,6 +231,16 @@ export async function addModelToQueue(input: {
   } catch (error) {
     return { ok: false, error: describe(error, 'Could not add that to the queue.') }
   }
+}
+
+async function platesOf(modelFileId: string | null | undefined): Promise<number> {
+  if (!modelFileId) return 0
+  const [file] = await getDb()
+    .select({ plates: schema.modelFiles.plates })
+    .from(schema.modelFiles)
+    .where(eq(schema.modelFiles.id, modelFileId))
+    .limit(1)
+  return file?.plates?.length ?? 0
 }
 
 export async function setStatus(requestId: string, status: PrintRequestStatus): Promise<Result> {
@@ -267,17 +292,26 @@ export async function sendRequestToPrinter(
     if (!request.modelFileId || !request.filename) {
       return { ok: false, error: 'Choose the sliced file to print first.' }
     }
-    const extension = request.filename.split('.').pop() ?? ''
-    if (!canSendToPrinter(extension)) {
-      return { ok: false, error: 'Only a sliced file can be sent. Choose the G-code to print.' }
-    }
 
-    const [host] = await getDb()
-      .select()
-      .from(schema.printHosts)
-      .where(eq(schema.printHosts.id, hostId))
-      .limit(1)
+    const hosts = await getDb().select().from(schema.printHosts)
+    const host = hosts.find((candidate) => candidate.id === hostId)
     if (!host) return { ok: false, error: 'That printer is no longer configured.' }
+
+    // The queue is printer-aware: G-code goes only where it was sliced for.
+    const fit = requestPrinterFit(request, hosts)
+    if (!fit.send.includes(host.id)) {
+      const refused = fit.refused.find((entry) => entry.hostId === host.id)
+      return {
+        ok: false,
+        error: refused
+          ? `${refused.reason} It will not go to ${host.name}.`
+          : request.slice && request.slice.status !== 'failed'
+            ? 'It has not finished slicing yet.'
+            : fit.slice.includes(host.id)
+              ? `Slice it for ${host.name} first.`
+              : 'Only a sliced file can be sent. Choose the G-code to print.',
+      }
+    }
 
     const status = await readPrinterStatus({
       id: host.id,
@@ -294,11 +328,14 @@ export async function sendRequestToPrinter(
       return { ok: false, error: `${host.name} is busy printing ${what}.` }
     }
 
-    const sent = await sendFileToPrinter(request.modelFileId, host.id, true, {
+    const options = {
       slots,
       // Each tool by the request's filament for it.
       wanted: request.filaments,
-    })
+    }
+    const sent = request.slice
+      ? await sendSliceToPrinter(request.slice.id, host.id, true, options)
+      : await sendFileToPrinter(request.modelFileId, host.id, true, options)
     if (!sent.ok) return sent
 
     if (request.status !== 'printing') {
@@ -314,6 +351,127 @@ export async function sendRequestToPrinter(
     return { ok: true, message: sent.message }
   } catch (error) {
     return { ok: false, error: describe(error, 'Could not send that to the printer.') }
+  }
+}
+
+/**
+ * Slices the request's 3MF for one printer, with that printer's profiles or
+ * the ones picked. The worker does the slicing; the browser asks after it with
+ * sliceProgress and sends the result when it is done.
+ */
+export async function sliceRequestForPrinter(
+  requestId: string,
+  hostId: string,
+  profiles: { process?: string | null; filament?: string | null } = {},
+): Promise<{ ok: true; sliceId: string } | { ok: false; error: string }> {
+  try {
+    const authorized = await authorize(requestId, 'run')
+    if (!authorized.ok) return authorized
+    const { request, user } = authorized
+    assertCan(
+      { id: user.id, role: (user as { role?: string | null }).role ?? null },
+      'printhost:send',
+    )
+    if (!request.modelFileId) return { ok: false, error: 'Choose the file to print first.' }
+
+    const db = getDb()
+    const created = await createSlice(db, {
+      modelFileId: request.modelFileId,
+      requestId,
+      hostId,
+      process: profiles.process,
+      filament: profiles.filament,
+      userId: user.id,
+    })
+    // The slice it replaced is no use to anyone now.
+    await dropSlices(created.replacedKeys)
+    /*
+     * getStartedQueue: the web process never boots the queue on its own, and
+     * a send on an unstarted one fails without a word (see d49cf93).
+     */
+    const queue = await getStartedQueue()
+    await queue.send(JOB.printSlice, { sliceId: created.id }, { singletonKey: created.id })
+
+    const [host] = await db
+      .select({ name: schema.printHosts.name })
+      .from(schema.printHosts)
+      .where(eq(schema.printHosts.id, hostId))
+      .limit(1)
+    await audit(
+      user,
+      'request.sliced',
+      { type: 'request', id: requestId, label: request.title },
+      { printer: host?.name, process: profiles.process, filament: profiles.filament },
+    )
+    revalidateFor(request)
+    return { ok: true, sliceId: created.id }
+  } catch (error) {
+    if (error instanceof SliceValidationError) return { ok: false, error: error.message }
+    return { ok: false, error: describe(error, 'Could not start slicing.') }
+  }
+}
+
+/**
+ * Splits a request for a multi-plate project into one request per plate, so
+ * each plate is sliced, printed and tracked on its own.
+ */
+export async function splitRequestIntoPlates(
+  requestId: string,
+): Promise<{ ok: true; count: number } | { ok: false; error: string }> {
+  try {
+    const authorized = await authorize(requestId, 'edit')
+    if (!authorized.ok) return authorized
+    const { request, user } = authorized
+    const split = await splitRequestByPlate(getDb(), requestId)
+    await dropSlices(split.replacedKeys)
+    await audit(
+      user,
+      'request.split',
+      { type: 'request', id: requestId, label: request.title },
+      { plates: split.ids.length },
+    )
+    revalidateFor(request)
+    return { ok: true, count: split.ids.length }
+  } catch (error) {
+    return { ok: false, error: describe(error, 'Could not split that request.') }
+  }
+}
+
+/** G-code of slices that were replaced or whose request changed shape. */
+async function dropSlices(keys: string[]): Promise<void> {
+  for (const key of keys) {
+    await getSliceStore()
+      .delete(key)
+      .catch(() => {})
+  }
+}
+
+/** Where a slice is, for the panel waiting on it. */
+export async function sliceProgress(sliceId: string): Promise<
+  | {
+      ok: true
+      status: 'queued' | 'slicing' | 'done' | 'failed'
+      error: string | null
+      estimatedMin: number | null
+    }
+  | { ok: false; error: string }
+> {
+  try {
+    const user = await requireUser()
+    assertCan(
+      { id: user.id, role: user.role ?? null, banned: user.banned ?? false },
+      'request:manage',
+    )
+    const slice = await getSlice(getDb(), sliceId)
+    if (!slice) return { ok: false, error: 'That slice is gone.' }
+    return {
+      ok: true,
+      status: slice.status,
+      error: slice.error,
+      estimatedMin: slice.estimatedMin,
+    }
+  } catch (error) {
+    return { ok: false, error: describe(error, 'Could not check on the slicer.') }
   }
 }
 

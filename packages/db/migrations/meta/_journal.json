@@ -239,6 +239,20 @@
       "when": 1795546182730,
       "tag": "0033_clear_james_howlett",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1796516172761,
+      "tag": "0034_print_time_slicing",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1796518269433,
+      "tag": "0035_project_plates",
+      "breakpoints": true
     }
   ]
 }

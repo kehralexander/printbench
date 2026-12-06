@@ -27,6 +27,7 @@ import {
 import { handleHealthDetect } from './jobs/health'
 import { handleMaintArchive, handleMaintReconcile } from './jobs/maintenance'
 import { handleScheduleSweep } from './jobs/schedule'
+import { handlePrintSlice, publishCatalog } from './jobs/slice'
 import { handleFilamentCatalogSync } from './jobs/filament-catalog'
 import { handleZipRequest } from './http/zip'
 import { handleUploadRequest } from './http/upload'
@@ -155,10 +156,20 @@ async function startWork(): Promise<void> {
   await work(JOB.maintArchive, handleMaintArchive)
   await work(JOB.scheduleSweep, handleScheduleSweep)
   await work(JOB.filamentCatalogSync, handleFilamentCatalogSync)
+  await work(JOB.printSlice, handlePrintSlice)
   console.log(
     '[worker] handlers: library.scan, library.remove, model.move, file.analyze, file.thumbnail, ' +
       'file.slicer-meta, file.digest, ' +
-      'health.detect, library.schedule, maint.reconcile, maint.archive, filament-catalog.sync',
+      'health.detect, library.schedule, maint.reconcile, maint.archive, filament-catalog.sync, ' +
+      'print.slice',
+  )
+
+  /*
+   * Which slicer profiles there are, for the Printers page. Also after a
+   * restore, which empties the table (it is derived, so not backed up).
+   */
+  await publishCatalog().catch((error) =>
+    console.warn(`[slice] could not publish the slicer catalogue: ${String(error)}`),
   )
 
   /*

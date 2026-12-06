@@ -29,6 +29,8 @@ export const EXCLUDED_TABLES = new Set([
   'clipper_tokens',
   'app_logs',
   'process_status',
+  // Rebuilt from the slicer's profile folder on every worker start.
+  'slicer_catalog',
   'filament_catalog_brands',
   'filament_catalog_stores',
   'filament_catalog_materials',

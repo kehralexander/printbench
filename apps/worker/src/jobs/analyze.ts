@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { and, eq, isNotNull, sql } from 'drizzle-orm'
-import { getDb, schema } from '@pb/db'
+import { getDb, schema, type ProjectPlate } from '@pb/db'
 import {
   createStorageAdapter,
   getPreviewStore,
@@ -14,6 +14,8 @@ import {
   readSlicerFileMeta,
   readSlicerThumbnails,
   SLICER_META_VERSION,
+  PLATES_VERSION,
+  readProjectPlates,
   type StorageAdapter,
   type EmbeddedModelMetadata,
 } from '@pb/core'
@@ -53,7 +55,7 @@ interface FileContext {
   relativePath: string
 }
 
-async function loadFile(fileId: string): Promise<FileContext | null> {
+export async function loadFile(fileId: string): Promise<FileContext | null> {
   const db = getDb()
 
   const rows = await db
@@ -158,6 +160,10 @@ export async function handleFileAnalyze(
       .where(eq(schema.modelFiles.id, file.id))
     return
   }
+
+  // A project's plates, so the queue can split it. Read here rather than queued,
+  // one read after the other, so the two never hold the file in memory at once.
+  if (format === '3mf') await readPlates(context)
 
   try {
     const stats = await analyzeMesh(format, () => storage.createReadStream(relativePath), {
@@ -344,6 +350,10 @@ export async function handleFileSlicerMeta(
   if (!context) return
 
   const { file, storage, relativePath } = context
+  if (file.extension.toLowerCase() === '3mf') {
+    await readPlates(context)
+    return
+  }
   if (!isParsableSlicerFile(file.extension)) return
 
   /*
@@ -379,6 +389,44 @@ export async function handleFileSlicerMeta(
       .where(unchanged)
     console.warn(`[slicer-meta] could not read ${file.filename}: ${text}`)
   }
+}
+
+/** A project larger than this is read as having no plates rather than held in memory. */
+const MAX_PLATES_SOURCE_BYTES = 256 * 1024 * 1024
+
+/**
+ * The plates of a 3MF project, so the queue can offer a request per plate.
+ * A file that cannot be read, or is too large to, is recorded as having
+ * none: the slice job reads the plates again from its own copy anyway.
+ */
+async function readPlates(context: FileContext): Promise<void> {
+  const { file, storage, relativePath } = context
+  let plates: ProjectPlate[] = []
+  try {
+    if ((file.size ?? 0) <= MAX_PLATES_SOURCE_BYTES) {
+      const chunks: Buffer[] = []
+      let total = 0
+      for await (const chunk of await storage.createReadStream(relativePath)) {
+        const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array)
+        total += bytes.byteLength
+        if (total > MAX_PLATES_SOURCE_BYTES) throw new Error('too large to read for plates')
+        chunks.push(bytes)
+      }
+      plates = readProjectPlates(new Uint8Array(Buffer.concat(chunks, total)))
+    }
+  } catch (error) {
+    console.warn(`[plates] could not read ${file.filename}: ${message(error)}`)
+  }
+  await getDb()
+    .update(schema.modelFiles)
+    .set({ plates, platesVersion: PLATES_VERSION })
+    .where(
+      and(
+        eq(schema.modelFiles.id, file.id),
+        eq(schema.modelFiles.size, file.size),
+        sql`${schema.modelFiles.mtimeMs} IS NOT DISTINCT FROM ${file.mtimeMs}`,
+      ),
+    )
 }
 
 /**

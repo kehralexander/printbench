@@ -300,4 +300,26 @@ describe('queue plan', () => {
     )
     expect(plan.requests[0]).toMatchObject({ printerName: 'ACE', swaps: 0, start: MONDAY + H })
   })
+
+  it('keeps G-code sliced for one printer on that printer, even while it is busy', () => {
+    const plan = planQueue(
+      [request('sliced', { onlyOn: ['2'] }), request('free', { minutesEach: 30 })],
+      [
+        printer({ id: '1', name: 'Kobra 4' }),
+        printer({ id: '2', name: 'Kobra X', freeAt: MONDAY + H }),
+      ],
+      { now: MONDAY, windows: null },
+    )
+    const sliced = plan.requests.find((r) => r.id === 'sliced')
+    expect(sliced).toMatchObject({ printerName: 'Kobra X', start: MONDAY + H })
+  })
+
+  it('still plans a request whose printer is not being watched', () => {
+    const plan = planQueue(
+      [request('sliced', { onlyOn: ['gone'] })],
+      [printer({ id: '1', name: 'Kobra 4' })],
+      { now: MONDAY, windows: null },
+    )
+    expect(plan.requests[0]).toMatchObject({ printerName: 'Kobra 4', start: MONDAY })
+  })
 })

@@ -152,6 +152,16 @@ export const printRequests = pgTable(
 
     /** Prints finished so far, towards `quantity`, as counted from the printer. */
     printsDone: integer('prints_done').notNull().default(0),
+    /**
+     * The print-time slice of its 3MF, while it has one. A request with a slice
+     * prints only on the printer that slice was made for.
+     */
+    /**
+     * Which plate of a multi-plate project this request prints, from 1. Null
+     * is the whole file: a mesh, G-code, or a project with one plate.
+     */
+    plate: integer('plate'),
+    sliceId: uuid('slice_id'),
     /** The printer job it is on right now, while one is. */
     printerJobId: uuid('printer_job_id'),
     /**

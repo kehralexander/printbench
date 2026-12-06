@@ -7,6 +7,7 @@ import {
   Check,
   CircleSlash,
   GripVertical,
+  Layers,
   Link2,
   MoreHorizontal,
   Pencil,
@@ -26,7 +27,7 @@ import {
   type RequestFilament,
 } from '@pb/core/requests'
 import { formatMoney, type PriceStatus } from '@pb/core/pricing'
-import type { FilamentSlot, LivePrint, LoadedVerdict } from '@pb/core'
+import type { FilamentSlot, LivePrint, LoadedVerdict, RequestSlice } from '@pb/core'
 import { Badge } from '@/components/ui/badge'
 import { Swatch } from '@/components/ui/swatch'
 import { Button } from '@/components/ui/button'
@@ -47,7 +48,7 @@ import { LinkPicker } from './link-picker'
 import { RequestEditor } from './request-editor'
 import { SendButton } from './send-button'
 import { ShareStatusDialog } from './share-status'
-import { removeRequest, setRequestModel, setStatus } from './actions'
+import { removeRequest, setRequestModel, setStatus, splitRequestIntoPlates } from './actions'
 
 export interface SpoolBadge {
   remainingG: number | null
@@ -61,6 +62,14 @@ export interface SendTarget {
   id: string
   name: string
   busy: boolean
+}
+
+/** The profiles a printer can be sliced with at print time, its own first. */
+export interface SliceOptions {
+  process: string
+  filament: string
+  processes: string[]
+  filaments: string[]
 }
 
 /** Drag-to-reorder wiring for a row, from the list around it. */
@@ -149,8 +158,17 @@ export interface QueueRow {
   pricingTier: string | null
   /** Set only for whoever does the charging, once it has a price. */
   price: RowPrice | null
-  /** The chosen file is sliced output a printer accepts. */
-  sendable: boolean
+  /**
+   * Printers its file can go to as it is (`send`), and that it can be sliced
+   * for (`slice`). Printer-aware: see @pb/core printer-fit.
+   */
+  fit: { send: string[]; slice: string[]; needsSplit: boolean }
+  /** "Plate 3: Lid", while it prints one plate of a project. */
+  plateName: string | null
+  /** The plates it would split into, while it is a whole multi-plate project. */
+  splitInto: string[] | null
+  /** Its print-time slice, while it has one. */
+  slice: RequestSlice | null
   /** The spool will not stretch to this one, given everything before it. */
   shortfall: SpoolShortfall | null
   /** Grams each of its spools should have left once it is done, in queue order; by spool id. */
@@ -259,6 +277,15 @@ function useRowAction() {
   return { error, setError, pending, run }
 }
 
+/** Whether the row has a printer to go to, sliced or to be sliced. */
+export function canSendRow(row: QueueRow, targets: SendTarget[]): boolean {
+  return (
+    row.filename != null &&
+    targets.length > 0 &&
+    (row.fit.send.length + row.fit.slice.length > 0 || row.fit.needsSplit)
+  )
+}
+
 /** Shared by everything that shows a request with its actions. */
 export interface RowContext {
   canRun: boolean
@@ -266,6 +293,8 @@ export interface RowContext {
   billing: QueueBilling | null
   /** Printers to offer Send & start for; empty when the user may not send. */
   sendTargets: SendTarget[]
+  /** By printer id, for the printers that can be sliced for. */
+  sliceOptions: Record<string, SliceOptions>
   /** Where a missing spool can be loaded; null when the user may not, or nowhere. */
   loadTarget: LoadTarget | null
 }
@@ -293,7 +322,7 @@ export function RequestActions({
   run: (work: () => Promise<{ ok: boolean; error?: string }>) => void
   onError: (message: string | null) => void
 }) {
-  const { canRun, filaments, billing, sendTargets } = context
+  const { canRun, filaments, billing, sendTargets, sliceOptions } = context
   /*
    * Anyone signed in may raise a request, so the person looking at this row is
    * not necessarily allowed to act on it. Editing and cancelling follow
@@ -303,8 +332,7 @@ export function RequestActions({
   const canEdit = canRun || request.mine
   const closed = request.status === 'done' || request.status === 'cancelled'
   const waiting = request.status === 'requested'
-  const canSend =
-    canRun && waiting && request.sendable && request.filename != null && sendTargets.length > 0
+  const canSend = canRun && waiting && canSendRow(request, sendTargets)
 
   // Opened from the menu; a fresh key each time starts the form from the request.
   const [editKey, setEditKey] = useState(0)
@@ -348,10 +376,9 @@ export function RequestActions({
       buttonSends = true
       button = (
         <SendButton
-          requestId={request.id}
-          title={request.title}
-          filename={request.filename!}
+          request={request}
           targets={sendTargets}
+          sliceOptions={sliceOptions}
           disabled={pending}
           onError={onError}
           variant="secondary"
@@ -464,6 +491,15 @@ export function RequestActions({
                     <Pencil />
                     Edit…
                   </DropdownMenuItem>
+                  {waiting && request.splitInto && (
+                    <DropdownMenuItem
+                      onSelect={() => run(() => splitRequestIntoPlates(request.id))}
+                      title={request.splitInto.join('\n')}
+                    >
+                      <Layers />
+                      One request per plate ({request.splitInto.length})
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuItem
                     onSelect={after(() => {
                       setLinkKey((key) => key + 1)
@@ -539,10 +575,9 @@ export function RequestActions({
           )}
           {canSend && !buttonSends && (
             <SendButton
-              requestId={request.id}
-              title={request.title}
-              filename={request.filename!}
+              request={request}
               targets={sendTargets}
+              sliceOptions={sliceOptions}
               disabled={pending}
               onError={onError}
               open={sending}
@@ -655,7 +690,41 @@ function StateBadges({
       {overdue && <Badge tone="danger">Overdue</Badge>}
       {request.held === 'quote' && !closed && <Badge tone="warning">Awaiting answer</Badge>}
       {request.held === 'deposit' && !closed && <Badge tone="warning">Deposit due</Badge>}
+      {request.slice && !closed && <SliceBadge slice={request.slice} />}
+      {request.splitInto && !closed && (
+        <Badge tone="neutral" title={request.splitInto.join('\n')}>
+          {request.splitInto.length} plates
+        </Badge>
+      )}
     </>
+  )
+}
+
+/**
+ * Which printer a request's G-code was made for, since it now goes nowhere
+ * else; or that it is being made, or why it could not be.
+ */
+function SliceBadge({ slice }: { slice: RequestSlice }) {
+  const profile = `${slice.processProfile}, ${slice.filamentProfile}`
+  if (slice.status === 'failed') {
+    return (
+      <Badge tone="danger" title={slice.error ?? undefined}>
+        Slicing for {slice.hostName} failed
+      </Badge>
+    )
+  }
+  if (slice.status === 'done') {
+    return (
+      <Badge tone="accent" title={profile}>
+        Sliced for {slice.hostName}
+        {slice.estimatedMin != null && ` · ${formatEstimate(slice.estimatedMin)}`}
+      </Badge>
+    )
+  }
+  return (
+    <Badge tone="neutral" title={profile}>
+      Slicing for {slice.hostName}…
+    </Badge>
   )
 }
 
