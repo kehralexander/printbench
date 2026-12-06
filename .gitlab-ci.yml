@@ -1,7 +1,18 @@
-# GitLab-only: the worker+slicer image (docker/slicer). GitHub Actions runs CI and publishes the plain
-# image; this pushes the slicer variant to this project's GitLab registry, which must not be pullable
-# anonymously (the image carries Anycubic's AGPL slicer and its closed libraries; see the Containerfile).
-# Merge requests build it, the default branch publishes it.
+# GitLab-only image builds, pushed to this project's GitLab registry with rootless Podman. GitHub
+# Actions stays the source of CI and of the published ghcr.io images; the lint/test jobs live there.
+#
+# The registry is set to "Only project members" although the project is public: the slicer image
+# carries Anycubic's AGPL slicer and its closed libraries (docker/slicer/Containerfile).
+#
+#   build-image    the plain image (docker/Dockerfile)
+#                    every pipeline   :<short sha>
+#                    merge requests   :mr-<iid>
+#                    default branch   :main
+#                    vX.Y.Z[-pre]     :X.Y.Z, plus :X.Y, :X and :latest for non-prereleases
+#                                     (same scheme as the GitHub release workflow)
+#   slicer-image   the worker with the slicer (docker/slicer), when docker/slicer or this file
+#                  changes: merge requests build it, the default branch publishes
+#                  printbench-worker:<version>-slicer<slicer version>-r<revision>
 
 stages: [build]
 
@@ -13,17 +24,61 @@ workflow:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_TAG
 
-slicer-image:
-  stage: build
+.podman:
   image:
     # Podman 6 overlays the build context with fuse-overlayfs, which fails unprivileged.
     name: quay.io/podman/stable:v5
     entrypoint: ['']
   variables:
-    # vfs + chroot: podman build on a non-privileged runner.
+    # vfs avoids needing overlayfs inside an unprivileged container; chroot
+    # isolation avoids needing user/mount namespaces for RUN steps.
     STORAGE_DRIVER: vfs
     BUILDAH_ISOLATION: chroot
+
+build-image:
+  extends: .podman
+  stage: build
+  script:
+    # The context is the repo root: the build copies every workspace package.
+    - >
+      podman build -f docker/Dockerfile
+      --label "org.opencontainers.image.title=PrintBench"
+      --label "org.opencontainers.image.source=$CI_PROJECT_URL"
+      --label "org.opencontainers.image.revision=$CI_COMMIT_SHA"
+      --label "org.opencontainers.image.licenses=MIT"
+      -t "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA" .
+    - echo "$CI_REGISTRY_PASSWORD" | podman login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    - |
+      tags=""
+      if [ -n "$CI_MERGE_REQUEST_IID" ]; then
+        tags="mr-$CI_MERGE_REQUEST_IID"
+      elif [ -n "$CI_COMMIT_TAG" ]; then
+        version="${CI_COMMIT_TAG#v}"
+        tags="$version"
+        case "$version" in
+          *-*) ;; # prerelease: only the exact version
+          *)
+            major="${version%%.*}"
+            rest="${version#*.}"
+            tags="$tags $major.${rest%%.*} $major latest"
+            ;;
+        esac
+      elif [ "$CI_COMMIT_BRANCH" = "$CI_DEFAULT_BRANCH" ]; then
+        tags="main"
+      fi
+      for tag in $tags; do
+        podman tag "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA" "$CI_REGISTRY_IMAGE:$tag"
+      done
+      for tag in $CI_COMMIT_SHORT_SHA $tags; do
+        podman push "$CI_REGISTRY_IMAGE:$tag"
+      done
+
+slicer-image:
+  extends: .podman
+  stage: build
+  variables:
     # Base images through the Harbor pull-through cache (no Docker Hub rate limit).
     MIRROR: harbor.alexware.systems/
   script:
@@ -39,9 +94,16 @@ slicer-image:
           echo "The container registry is pullable anonymously; set it to 'Only project members' first."; exit 1
         fi
         echo "$CI_REGISTRY_PASSWORD" | podman login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
-        # A tag the worker may already run is never moved; bump docker/slicer/versions.env instead.
-        # (No docker:// prefix: podman rejects it here, which would read as "not published".)
+        # A tag the worker may already run is never moved. Published and docker/slicer untouched by
+        # this push (say, only this file changed): nothing to do. Touched, or no telling: bump
+        # docker/slicer/versions.env. (No docker:// prefix: podman rejects it here, which would read
+        # as "not published".)
         if podman manifest inspect "$image" >/dev/null 2>&1; then
+          git config --global --add safe.directory "$CI_PROJECT_DIR"
+          if [ "$CI_COMMIT_BEFORE_SHA" != 0000000000000000000000000000000000000000 ] &&
+            git diff --quiet "$CI_COMMIT_BEFORE_SHA" "$CI_COMMIT_SHA" -- docker/slicer; then
+            echo "$image is already published and docker/slicer is unchanged; nothing to do"; exit 0
+          fi
           echo "$image is already published; bump docker/slicer/versions.env"; exit 1
         fi
       fi
@@ -58,6 +120,9 @@ slicer-image:
         echo "built $image (only $CI_DEFAULT_BRANCH publishes)"
       fi
   rules:
+    # A release tag changes nothing here; the slicer image follows docker/slicer/versions.env.
+    - if: $CI_COMMIT_TAG
+      when: never
     - if: $CI_PIPELINE_SOURCE == "web"
     - changes:
         - docker/slicer/**/*
