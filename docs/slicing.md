@@ -259,10 +259,28 @@ SLICER_PROFILES_DIR=/var/lib/flatpak/app/com.anycubic.AnycubicSlicer/current/act
 SLICER_WORK_DIR=/tmp/printbench-slicing
 ```
 
-In Docker, extend the worker image with the slicer's AppImage, extracted
-(`--appimage-extract`, there is no FUSE in a container), and set the variables
-to the extracted `AppRun` and its `resources/profiles`. Pin the version, and run
-`--help` after an upgrade: the CLI's flags move between releases.
+In a container (Docker, Kubernetes), flatpak does not work: it needs its own
+sandbox and a GNOME runtime. `docker/slicer/Containerfile` extends a released
+worker image with the slicer instead, and `.gitlab-ci.yml` builds it:
+
+- The slicer comes from an AppImage repack of Anycubic's Ubuntu `.deb`
+  ([MineTech13/anycubic-slicer-next](https://github.com/MineTech13/anycubic-slicer-next/releases)),
+  pinned by SHA256 in `docker/slicer/versions.env` and unpacked without being
+  run. Anycubic's own APT repository has answered 403. 2.0.0.5 is
+  byte-identical to the official build.
+- The binary links GTK 3, WebKitGTK 4.1 and GStreamer. Without a display they
+  still have to load, so the image installs them; the build fails if one is
+  missing, or if the CLI lost a flag `run-slicer.ts` passes.
+- It runs as the image's `app` user with a read-only root filesystem, no
+  network and no display. A plate of a three-plate project peaked at about
+  400 MiB; the image is about 0.9 GB larger than the plain one.
+- **Keep the image private.** It carries Anycubic's AGPL slicer and closed
+  libraries. CI refuses to push while the project's container registry can be
+  pulled anonymously, and never overwrites a published tag (bump
+  `IMAGE_REVISION` for a Containerfile-only change).
+
+Point only the worker at the result; `SLICER_COMMAND` and
+`SLICER_PROFILES_DIR` are set in the image.
 
 Then, on **Admin → Printers**, edit each printer: pick its machine profile
 (the printer model fills in) and the default process and filament.

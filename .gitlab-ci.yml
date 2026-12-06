@@ -1,0 +1,64 @@
+# GitLab-only: the worker+slicer image (docker/slicer). GitHub Actions runs CI and publishes the plain
+# image; this pushes the slicer variant to this project's GitLab registry, which must not be pullable
+# anonymously (the image carries Anycubic's AGPL slicer and its closed libraries; see the Containerfile).
+# Merge requests build it, the default branch publishes it.
+
+stages: [build]
+
+default:
+  tags: [high-performance]
+
+# Avoids a branch pipeline and a merge-request pipeline for the same commit.
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+slicer-image:
+  stage: build
+  image:
+    # Podman 6 overlays the build context with fuse-overlayfs, which fails unprivileged.
+    name: quay.io/podman/stable:v5
+    entrypoint: ['']
+  variables:
+    # vfs + chroot: podman build on a non-privileged runner.
+    STORAGE_DRIVER: vfs
+    BUILDAH_ISOLATION: chroot
+    # Base images through the Harbor pull-through cache (no Docker Hub rate limit).
+    MIRROR: harbor.alexware.systems/
+  script:
+    - . docker/slicer/versions.env
+    - image="$CI_REGISTRY_IMAGE/printbench-worker:$PRINTBENCH_VERSION-slicer$SLICER_VERSION-r$IMAGE_REVISION"
+    # Before the build: the tag check must ask the registry, not find the image just built.
+    - |
+      if [ "$CI_COMMIT_BRANCH" = "$CI_DEFAULT_BRANCH" ]; then
+        # Anyone may get a pull token for a public registry; a members-only one answers 403.
+        anonymous=$(curl -s -o /dev/null -w '%{http_code}' \
+          "$CI_SERVER_URL/jwt/auth?service=container_registry&scope=repository:$CI_PROJECT_PATH/printbench-worker:pull")
+        if [ "$anonymous" = 200 ]; then
+          echo "The container registry is pullable anonymously; set it to 'Only project members' first."; exit 1
+        fi
+        echo "$CI_REGISTRY_PASSWORD" | podman login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+        # A tag the worker may already run is never moved; bump docker/slicer/versions.env instead.
+        # (No docker:// prefix: podman rejects it here, which would read as "not published".)
+        if podman manifest inspect "$image" >/dev/null 2>&1; then
+          echo "$image is already published; bump docker/slicer/versions.env"; exit 1
+        fi
+      fi
+    - podman build -f docker/slicer/Containerfile
+      --build-arg MIRROR="$MIRROR"
+      --build-arg PRINTBENCH_VERSION="$PRINTBENCH_VERSION"
+      --build-arg SLICER_VERSION="$SLICER_VERSION"
+      --build-arg SLICER_SHA256="$SLICER_SHA256"
+      -t "$image" docker/slicer
+    - |
+      if [ "$CI_COMMIT_BRANCH" = "$CI_DEFAULT_BRANCH" ]; then
+        podman push "$image" && echo "published $image"
+      else
+        echo "built $image (only $CI_DEFAULT_BRANCH publishes)"
+      fi
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "web"
+    - changes:
+        - docker/slicer/**/*
+        - .gitlab-ci.yml
