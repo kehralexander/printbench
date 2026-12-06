@@ -160,9 +160,10 @@ export interface QueueRow {
   price: RowPrice | null
   /**
    * Printers its file can go to as it is (`send`), and that it can be sliced
-   * for (`slice`). Printer-aware: see @pb/core printer-fit.
+   * for (`slice`). Printer-aware: see @pb/core printer-fit. `blocked` says why
+   * there is no printer at all, when one refused it.
    */
-  fit: { send: string[]; slice: string[]; needsSplit: boolean }
+  fit: { send: string[]; slice: string[]; needsSplit: boolean; blocked: string | null }
   /** "Plate 3: Lid", while it prints one plate of a project. */
   plateName: string | null
   /** The plates it would split into, while it is a whole multi-plate project. */
@@ -691,6 +692,11 @@ function StateBadges({
       {request.held === 'quote' && !closed && <Badge tone="warning">Awaiting answer</Badge>}
       {request.held === 'deposit' && !closed && <Badge tone="warning">Deposit due</Badge>}
       {request.slice && !closed && <SliceBadge slice={request.slice} />}
+      {request.fit.blocked && request.status === 'requested' && !request.slice && (
+        <Badge tone="warning" title={request.fit.blocked}>
+          No printer can take it
+        </Badge>
+      )}
       {request.splitInto && !closed && (
         <Badge tone="neutral" title={request.splitInto.join('\n')}>
           {request.splitInto.length} plates

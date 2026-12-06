@@ -9,8 +9,8 @@
  *   G-code from the library     printers of the model it names, or of no
  *                               stated model; never a different model
  *   a mesh or project (3MF)     sliced first, for any printer that has slicing
- *                               set up; a printer without it gets the 3MF as
- *                               before, for hosts that print 3MF themselves
+ *                               set up; never sent as it is, because no
+ *                               printer we talk to prints a 3MF
  *
  * "Model" is the slicer's `printer_model`, which Orca, Bambu Studio, Anycubic
  * Slicer Next and PrusaSlicer all write into the G-code. A printer or file that
@@ -63,6 +63,9 @@ export interface PrinterFit {
   needsSplit: boolean
 }
 
+export const NO_SLICING =
+  'It has to be sliced first, and this printer has no slicing set up (Admin → Printers).'
+
 /** "Anycubic  Kobra X" and "anycubic kobra x" are one model. */
 export function sameModel(a: string | null, b: string | null): boolean | null {
   if (!a?.trim() || !b?.trim()) return null
@@ -93,8 +96,12 @@ export function printerFit(
       continue
     }
 
+    if (canSlice(file.extension)) {
+      // Sliced for it instead, or, without slicing set up, not printable there.
+      if (!host.slicing) fit.refused.push({ hostId: host.id, reason: NO_SLICING })
+      continue
+    }
     if (!file.sendable) continue
-    if (canSlice(file.extension) && host.slicing) continue // sliced for it instead
     if (sameModel(file.printerModel, host.printerModel) === false) {
       fit.refused.push({
         hostId: host.id,

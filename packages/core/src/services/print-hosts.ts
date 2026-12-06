@@ -48,8 +48,13 @@ export interface HostStatus {
   error?: string
 }
 
-/** Only sliced output can be sent; a mesh means nothing to a printer. */
-export const SENDABLE_EXTENSIONS = ['gcode', 'bgcode', 'sl1', 'sl1s', 'ctb', '3mf'] as const
+/**
+ * Only sliced output can be sent; a mesh means nothing to a printer. Nor does a
+ * 3MF: OctoPrint, Moonraker, PrusaLink and KX-Bridge all run G-code (or a resin
+ * slice), and given a 3MF they store it and refuse to print it. A 3MF reaches a
+ * printer by being sliced for it (see slicing/printer-fit).
+ */
+export const SENDABLE_EXTENSIONS = ['gcode', 'bgcode', 'sl1', 'sl1s', 'ctb'] as const
 
 export function canSendToPrinter(extension: string): boolean {
   return (SENDABLE_EXTENSIONS as readonly string[]).includes(

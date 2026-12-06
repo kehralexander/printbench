@@ -295,7 +295,14 @@ export default async function QueuePage({
             invoiceNumber: request.invoiceNumber,
           }
         : null,
-    fit: (({ send, slice, needsSplit }) => ({ send, slice, needsSplit }))(fitFor(request)),
+    fit: (({ send, slice, needsSplit, refused }) => ({
+      send,
+      slice,
+      needsSplit,
+      // Nowhere to go at all: say why rather than just leave Send & start out.
+      blocked:
+        send.length + slice.length === 0 && !needsSplit ? (refused[0]?.reason ?? null) : null,
+    }))(fitFor(request)),
     slice: request.slice,
     plateName: plateNameOf(request),
     // Labels of the plates it would split into, while it is a whole multi-plate project.

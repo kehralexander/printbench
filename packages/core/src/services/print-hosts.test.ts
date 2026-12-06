@@ -75,13 +75,13 @@ describe('endpoint validation', () => {
 
 describe('canSendToPrinter', () => {
   it('accepts sliced output', () => {
-    for (const ext of ['gcode', 'bgcode', 'sl1', 'ctb', '3mf', '.GCODE']) {
+    for (const ext of ['gcode', 'bgcode', 'sl1', 'ctb', '.GCODE']) {
       expect(canSendToPrinter(ext), ext).toBe(true)
     }
   })
 
-  it('refuses a mesh, which means nothing to a printer', () => {
-    for (const ext of ['stl', 'obj', 'ply', 'step', 'png']) {
+  it('refuses a mesh or a 3MF, which no printer we talk to prints', () => {
+    for (const ext of ['stl', 'obj', 'ply', 'step', 'png', '3mf']) {
       expect(canSendToPrinter(ext), ext).toBe(false)
     }
   })

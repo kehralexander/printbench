@@ -1,7 +1,7 @@
 // @covers PRINTER-002
 // @contract core/slicing
 import { describe, expect, it } from 'vitest'
-import { printerFit, requestPrinterFit, type FitHost } from './printer-fit'
+import { NO_SLICING, printerFit, requestPrinterFit, type FitHost } from './printer-fit'
 
 const slicing = { machine: 'Anycubic Kobra X 0.4 nozzle', process: 'p', filament: 'f' }
 const kobraX: FitHost = { id: 'x', name: 'Kobra X', printerModel: 'Anycubic Kobra X', slicing }
@@ -17,10 +17,10 @@ const hosts = [kobraX, kobra4, plain]
 describe('printer fit', () => {
   it.each([
     {
-      case: 'a 3MF is sliced for printers set up for it, and sent as it is to the rest',
-      file: { extension: '3mf', printerModel: null, sendable: true },
+      case: 'a 3MF is sliced for printers set up for it, and never sent as it is',
+      file: { extension: '3mf', printerModel: null, sendable: false },
       slice: null,
-      send: ['p'],
+      send: [],
       sliceFor: ['x', '4'],
     },
     {
@@ -39,23 +39,23 @@ describe('printer fit', () => {
     },
     {
       case: 'a finished slice goes only to its printer',
-      file: { extension: '3mf', printerModel: null, sendable: true },
+      file: { extension: '3mf', printerModel: null, sendable: false },
       slice: { hostId: '4', status: 'done' as const },
       send: ['4'],
       sliceFor: ['x', '4'],
     },
     {
       case: 'a slice still running goes nowhere yet',
-      file: { extension: '3mf', printerModel: null, sendable: true },
+      file: { extension: '3mf', printerModel: null, sendable: false },
       slice: { hostId: '4', status: 'slicing' as const },
       send: [],
       sliceFor: ['x', '4'],
     },
     {
       case: 'a failed slice ties the file to nothing',
-      file: { extension: '3mf', printerModel: null, sendable: true },
+      file: { extension: '3mf', printerModel: null, sendable: false },
       slice: { hostId: '4', status: 'failed' as const },
-      send: ['p'],
+      send: [],
       sliceFor: ['x', '4'],
     },
     {
@@ -80,6 +80,16 @@ describe('printer fit', () => {
     expect(fit.refused).toEqual([
       { hostId: '4', reason: 'Sliced for Anycubic Kobra X, not Anycubic Kobra 4.' },
     ])
+  })
+
+  it('says a 3MF needs slicing set up, rather than send it to a printer without', () => {
+    const fit = requestPrinterFit(
+      { modelFileId: 'f', fileExtension: '3mf', filePrinterModel: null, slice: null, plate: 1 },
+      [plain],
+    )
+    expect(fit.send).toEqual([])
+    expect(fit.slice).toEqual([])
+    expect(fit.refused).toEqual([{ hostId: 'p', reason: NO_SLICING }])
   })
 
   it('treats a model written differently as the same model', () => {

@@ -159,7 +159,12 @@ The rule lives in `packages/core/src/slicing/printer-fit.ts`:
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------ |
 | a slice PrintBench made                        | **only the printer it was sliced for**. Re-slicing for another printer replaces the slice. |
 | G-code (from the library) with `printer_model` | printers with the same model, or with no model set; never a printer of a different model   |
-| an unsliced 3MF                                | any printer with slicing set up ("Slice & print"); others get the file as before           |
+| an unsliced 3MF                                | any printer with slicing set up ("Slice & print"); never sent unsliced                     |
+
+No printer we talk to (OctoPrint, Moonraker, PrusaLink, KX-Bridge) prints a
+3MF, so a 3MF with no printer set up for slicing has nowhere to go: the row says
+"No printer can take it" and why, instead of uploading a file the printer then
+refuses.
 
 The row shows "Sliced for Kobra X" (or "Slicing…", or the error). The queue
 planner keeps a sliced request on its printer, and G-code made for one model on
