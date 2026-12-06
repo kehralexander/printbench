@@ -1,5 +1,5 @@
 // @covers PRINTER-001 SLICER-001
-// @bug c58e5fd
+// @bug c58e5fd 78ec6ea
 import { describe, expect, it, vi } from 'vitest'
 import {
   canSendToPrinter,

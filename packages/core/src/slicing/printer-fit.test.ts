@@ -1,5 +1,6 @@
 // @covers PRINTER-002
 // @contract core/slicing
+// @bug 78ec6ea
 import { describe, expect, it } from 'vitest'
 import { NO_SLICING, printerFit, requestPrinterFit, type FitHost } from './printer-fit'
 
