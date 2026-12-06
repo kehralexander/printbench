@@ -40,9 +40,10 @@ This is a fork of [PrintBench/printbench](https://github.com/PrintBench/printben
 - **A print queue grouped by model**: what is on each printer in a card of its own with its progress and the printer's loaded slots, the parts of one model in one card, and one button per row with the rest in a menu.
 - **Queue planning**: a proposed order that meets due dates, has prints finish while someone is around to clear the bed and needs fewer spool swaps, compared with the current order before it is applied; and each spool's weight down the queue, so you can see whether the loaded spools last.
 - **A model page built around printing**: a strip of sliced plates to pick and send, mesh files grouped into parts with their variants, and the picture and 3D view in a rail that follows the picked file.
+- **Slicing at print time**: a queued 3MF is sliced for the printer it is sent to, plate by plate, with print profiles per printer; a slice is only sent to the printer it was made for.
 - **G-code previews**, adding, renaming and deleting files in an existing model, choosing its thumbnail, and a consistent design across every page.
 
-See the [release notes](docs/releases/v0.16.0.md) for the details and upgrade notes.
+See the [release notes](docs/releases/v0.17.0.md) for the details and upgrade notes.
 
 ## Features
 
