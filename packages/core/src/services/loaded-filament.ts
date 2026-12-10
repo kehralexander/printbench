@@ -145,7 +145,15 @@ export function contradicts(
   )
 }
 
-function sameFilament(wanted: WantedFilament, slot: FilamentSlot): boolean {
+/**
+ * The loose match: the same material family, in a colour close enough that a
+ * person would call it the same. Shared with the inventory matcher, so what a
+ * queue row says matches is what the planner will accept in a slot.
+ */
+export function sameFilament(
+  wanted: { material?: string | null; colorHex?: string | null },
+  slot: { material?: string | null; colorHex?: string | null },
+): boolean {
   if (
     wanted.material &&
     slot.material &&

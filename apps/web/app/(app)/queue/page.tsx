@@ -12,6 +12,10 @@ import {
   requestPrinterFit,
   formatEstimate,
   getSettings,
+  closeness,
+  closestFilaments,
+  isLooseWish,
+  matchingFilaments,
   heldForRequester,
   listCustomers,
   quoteExpired,
@@ -30,7 +34,8 @@ import {
 } from '@pb/core'
 import { getSessionUser } from '@pb/auth'
 import { getDb, schema } from '@pb/db'
-import { filamentOptions } from '@/lib/filament-options'
+import { matchCandidates } from '@/lib/filament-candidates'
+import { filamentOptions, withLoadedOn } from '@/lib/filament-options'
 import { spoolLoadTarget } from '@/lib/load-target'
 import { NotPermitted } from '@/components/shell/not-permitted'
 import { NextUpHint } from '@/components/printer/next-up-hint'
@@ -48,7 +53,10 @@ import { PrintingNow, type PrinterFooter } from './printing-now'
 import { PlanQueue } from './plan-queue'
 import { QueueList } from './queue-list'
 import { ResetOrder } from './reset-order'
+import type { FilamentOption } from '@/lib/filament-options'
 import type {
+  FilamentMatchView,
+  QueueFilament,
   NextHint,
   QueueBilling,
   QueueRow,
@@ -104,7 +112,7 @@ export default async function QueuePage({
   const grouping: QueueGrouping = params.group === 'none' ? 'none' : 'model'
 
   const db = getDb()
-  const [requests, stats, requesters, filaments, printers, { pricing }] = await Promise.all([
+  const [requests, stats, requesters, inventory, printers, { pricing }] = await Promise.all([
     listRequests(db, { status: filter.status, limit: 200, sort }),
     queueStats(db),
     requesterSuggestions(db),
@@ -141,6 +149,43 @@ export default async function QueuePage({
   const printerSlots = printers
     .filter((printer) => printer.fresh && printer.status?.slots)
     .map((printer) => ({ printerName: printer.name, slots: printer.status!.slots! }))
+  // The picker's choices, each saying where it is loaded.
+  const filaments = withLoadedOn(inventory, printerSlots)
+  const candidates = matchCandidates(filaments)
+  /**
+   * What a loose wish ("navy", "any PETG") would be printed in, so the row
+   * can say so instead of leaving it to guesswork. Only while it waits: once
+   * printing or done, what it was printed in is what counts.
+   */
+  const view = (candidate: FilamentOption, distance: number | null): FilamentMatchView => ({
+    id: candidate.id,
+    label: candidate.label,
+    colorHex: candidate.colorHex,
+    group: candidate.group,
+    remainingG: candidate.remainingG ?? null,
+    loadedOn: candidate.loadedOn ?? null,
+    closeness: distance != null ? closeness(distance) : null,
+    pinnable: candidate.spoolId != null || candidate.spoolmanSpoolId != null,
+  })
+  const looseFor = (
+    request: PrintRequest,
+    filament: PrintRequest['filaments'][number],
+  ): Pick<QueueFilament, 'matches' | 'nearest'> => {
+    if (request.status !== 'requested' || !isLooseWish(filament)) {
+      return { matches: null, nearest: null }
+    }
+    const matches = matchingFilaments(filament, candidates)
+    return {
+      matches: matches.map(({ candidate, distance }) => view(candidate, distance)),
+      // Nothing close enough to match on its own: still say what comes nearest.
+      nearest:
+        matches.length === 0
+          ? closestFilaments(filament, candidates, 3).map(({ candidate, distance }) =>
+              view(candidate, distance),
+            )
+          : null,
+    }
+  }
 
   // Live spool state for the badges. Cached briefly; when Spoolman is down the
   // rows simply show no spool, rather than the page failing.
@@ -270,6 +315,7 @@ export default async function QueuePage({
       ...filament,
       spool:
         filament.spoolmanSpoolId != null ? (spools.get(filament.spoolmanSpoolId) ?? null) : null,
+      ...looseFor(request, filament),
     })),
     estimatedMin: request.estimatedMin,
     startedAt: request.startedAt?.toISOString() ?? null,

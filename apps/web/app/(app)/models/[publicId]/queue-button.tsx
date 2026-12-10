@@ -282,6 +282,7 @@ export function QueueButton({
             rows={filamentRows}
             onChange={setFilamentRows}
             options={filaments}
+            quantity={Number(quantity) || 1}
           />
 
           <EstimateInput

@@ -1,12 +1,17 @@
 'use client'
 
-import { useId, useState, type ReactNode } from 'react'
+import { useId, useMemo, useState, type ReactNode } from 'react'
 import { Plus, X } from 'lucide-react'
 import {
   MAX_FILAMENTS,
   formatEstimate,
+  isLooseWish,
+  matchingFilaments,
   mergeFilaments,
   parseEstimate,
+  pickNotes,
+  type MatchableFilament,
+  type PickNote,
   type RequestFilament,
   type RequestFilamentInput,
 } from '@pb/core/requests'
@@ -14,8 +19,10 @@ import type { GcodeTool } from '@pb/core'
 import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { Select } from '@/components/ui/select'
+import { Swatch } from '@/components/ui/swatch'
+import { matchCandidates } from '@/lib/filament-candidates'
 import type { FilamentOption } from '@/lib/filament-options'
+import { ANY, CUSTOM, FilamentCombobox, type PickContext } from './filament-combobox'
 
 /**
  * Form pieces shared by every place a request is written: the bulk box, the
@@ -50,14 +57,32 @@ export interface FilamentValue extends MaterialValue {
   key: string
   tool: number | null
   grams: number | null
+  /**
+   * What the file was sliced in on this tool, when there is a file: what a
+   * pick is checked against. Not saved; the file says it again next time.
+   */
+  sliced: MatchableFilament | null
+  /**
+   * The colour the requester asked for, kept after a spool is picked so the
+   * picker can still rank spools against it. Null when it asked for none.
+   */
+  requested: MatchableFilament | null
 }
 
 let nextKey = 0
 const newKey = () => `filament-${++nextKey}`
 
-export function filamentValue(row: Partial<RequestFilament> = {}): FilamentValue {
+export function filamentValue(
+  row: Partial<RequestFilament> = {},
+  sliced: MatchableFilament | null = null,
+): FilamentValue {
   return {
     key: newKey(),
+    sliced,
+    requested:
+      row.colorHex && isLooseWish(row)
+        ? { material: row.material ?? null, colorHex: row.colorHex }
+        : null,
     tool: row.tool ?? null,
     grams: row.grams ?? null,
     material: row.material ?? '',
@@ -70,7 +95,7 @@ export function filamentValue(row: Partial<RequestFilament> = {}): FilamentValue
 
 /** The rows for a request as stored; one blank row when it names nothing. */
 export function filamentsFrom(rows: readonly RequestFilament[]): FilamentValue[] {
-  return rows.length > 0 ? rows.map(filamentValue) : [filamentValue()]
+  return rows.length > 0 ? rows.map((row) => filamentValue(row)) : [filamentValue()]
 }
 
 /** The shape the server actions take: blanks become nulls. */
@@ -108,10 +133,28 @@ export function withFileTools(
   const named = current.filter(
     (row) => row.material || row.colorHex || row.colorName || row.spoolmanSpoolId || row.spoolId,
   )
-  return filamentsFrom(mergeFilaments(named, tools ?? []))
+  return withSliced(filamentsFrom(mergeFilaments(named, tools ?? [])), tools)
 }
 
-const CUSTOM = '__custom'
+/**
+ * The rows, each told what its tool was sliced in, without changing what they
+ * ask for: for a request opened for editing, whose rows are already merged.
+ */
+export function withSliced(
+  rows: readonly FilamentValue[],
+  tools: readonly GcodeTool[] | null,
+): FilamentValue[] {
+  return rows.map((row) => {
+    const tool = row.tool != null ? tools?.find((candidate) => candidate.tool === row.tool) : null
+    return {
+      ...row,
+      sliced:
+        tool?.material || tool?.colorHex
+          ? { material: tool.material, colorHex: tool.colorHex }
+          : null,
+    }
+  })
+}
 
 function matchOption(value: MaterialValue, options: FilamentOption[]): string {
   if (
@@ -121,7 +164,7 @@ function matchOption(value: MaterialValue, options: FilamentOption[]): string {
     !value.spoolmanSpoolId &&
     !value.spoolId
   ) {
-    return ''
+    return ANY
   }
   if (value.spoolmanSpoolId != null) {
     const spool = options.find((option) => option.spoolmanSpoolId === value.spoolmanSpoolId)
@@ -153,28 +196,35 @@ export function MaterialPicker<T extends MaterialValue>({
   onChange,
   options,
   label = 'Material and colour',
+  context = {},
 }: {
   value: T
   onChange: (value: T) => void
   options: FilamentOption[]
   label?: ReactNode
+  /** What the pick is checked against: the slice, and grams still to print. */
+  context?: PickContext
 }) {
   const id = useId()
   const [mode, setMode] = useState(() => matchOption(value, options))
   const materials = [...new Set(options.map((option) => option.material))]
+  const candidates = useMemo(() => matchCandidates(options), [options])
+  const selected = options.find((option) => option.id === mode) ?? null
 
   return (
     <div className="space-y-2">
       <label htmlFor={`${id}-filament`} className="block text-sm font-medium">
         {label}
       </label>
-      <Select
+      <FilamentCombobox
         id={`${id}-filament`}
         value={mode}
-        onChange={(event) => {
-          const next = event.target.value
+        options={options}
+        candidates={candidates}
+        context={context}
+        onChange={(next) => {
           setMode(next)
-          if (next === '') onChange({ ...value, ...NO_MATERIAL })
+          if (next === ANY) onChange({ ...value, ...NO_MATERIAL })
           const option = options.find((candidate) => candidate.id === next)
           if (option) {
             onChange({
@@ -187,21 +237,17 @@ export function MaterialPicker<T extends MaterialValue>({
             })
           }
         }}
-      >
-        <option value="">Any — no preference</option>
-        {[...new Set(options.map((option) => option.group))].map((group) => (
-          <optgroup key={group} label={group}>
-            {options
-              .filter((option) => option.group === group)
-              .map((option) => (
-                <option key={option.id} value={option.id}>
-                  {option.label}
-                </option>
-              ))}
-          </optgroup>
-        ))}
-        <option value={CUSTOM}>Other…</option>
-      </Select>
+      />
+      {selected ? (
+        <PickProblems notes={pickNotes(selected, context)} />
+      ) : (
+        // A typed-in wish has no spool to weigh, but its material still meets the slice.
+        mode === CUSTOM && (
+          <PickProblems
+            notes={pickNotes({ material: value.material }, { sliced: context.sliced })}
+          />
+        )
+      )}
 
       {mode === CUSTOM && (
         <div className="grid grid-cols-[1fr_1fr_auto] items-center gap-2">
@@ -273,6 +319,91 @@ export function MaterialPicker<T extends MaterialValue>({
           </span>
         </div>
       )}
+      {mode === CUSTOM && <WishPreview wish={value} candidates={candidates} context={context} />}
+    </div>
+  )
+}
+
+/** Plain words under the picker for a pick that will cause trouble. */
+function PickProblems({ notes }: { notes: PickNote[] }) {
+  const problems = notes.filter((note) => note.kind !== 'loaded')
+  if (problems.length === 0) return null
+  return (
+    <ul className="space-y-0.5 text-xs">
+      {problems.map((note) => (
+        <li
+          key={note.kind}
+          className={
+            note.kind === 'short' ? 'text-[var(--color-danger)]' : 'text-[var(--color-ink-muted)]'
+          }
+        >
+          {note.kind === 'material'
+            ? `This file was sliced for ${note.sliced}. ${note.picked} needs other temperatures; re-slice or pick ${note.sliced}.`
+            : note.kind === 'short'
+              ? `Only ${note.haveG} g left on this spool; the prints still to do need about ${note.needG} g.`
+              : null}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** Shown while it is typed. */
+const PREVIEW_DOTS = 6
+
+/**
+ * What a typed-in wish would be printed in, live: the same matching the queue
+ * row will show once it is saved, so the answer is known before saving.
+ */
+function WishPreview({
+  wish,
+  candidates,
+  context,
+}: {
+  wish: MaterialValue
+  candidates: FilamentOption[]
+  context: PickContext
+}) {
+  if (!isLooseWish(wish)) {
+    return wish.colorName.trim() ? (
+      <p className="text-xs text-[var(--color-ink-muted)]">
+        A colour name alone is not matched against anything; pick a colour or a material too.
+      </p>
+    ) : null
+  }
+  const matches = matchingFilaments(wish, candidates)
+  if (matches.length === 0) {
+    return (
+      <p className="rounded-[var(--radius-control)] bg-[color-mix(in_oklch,var(--color-warning)_14%,transparent)] px-2 py-1.5 text-xs text-[var(--color-ink)]">
+        Nothing on hand matches this. It will wait until a matching spool is added or loaded.
+      </p>
+    )
+  }
+  const loaded = matches.filter(({ candidate }) => candidate.loadedOn)
+  const short = matches.filter(({ candidate }) =>
+    pickNotes(candidate, { needG: context.needG }).some((note) => note.kind === 'short'),
+  )
+  return (
+    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-[var(--color-ink-muted)]">
+      <span>
+        Matches {matches.length} on hand
+        {loaded.length > 0 && `, ${loaded.length} like what is loaded`}
+        {short.length > 0 && short.length === matches.length && ', none with enough left'}:
+      </span>
+      {matches.slice(0, PREVIEW_DOTS).map(({ candidate }) => (
+        <Swatch
+          key={candidate.id}
+          color={candidate.colorHex}
+          title={candidate.label}
+          label={candidate.label}
+          className="size-3.5"
+        />
+      ))}
+      {matches.length > PREVIEW_DOTS && <span>+{matches.length - PREVIEW_DOTS}</span>}
+      <span className="w-full text-[var(--color-ink-faint)]">
+        Closest: {matches[0]!.candidate.label}
+        {matches[0]!.candidate.loadedOn && ` (${matches[0]!.candidate.loadedOn})`}
+      </span>
     </div>
   )
 }
@@ -289,10 +420,13 @@ export function FilamentRows({
   rows,
   onChange,
   options,
+  quantity = 1,
 }: {
   rows: FilamentValue[]
   onChange: (rows: FilamentValue[]) => void
   options: FilamentOption[]
+  /** Prints still to make, to check a spool has enough left for all of them. */
+  quantity?: number
 }) {
   const fromFile = rows.some((row) => row.tool != null)
   const single = rows.length <= 1
@@ -308,17 +442,33 @@ export function FilamentRows({
               value={row}
               onChange={(next) => update(row.key, next)}
               options={options}
+              context={{
+                sliced: row.sliced,
+                // A colour typed in this form counts too, until a spool replaces it.
+                requested:
+                  row.requested ??
+                  (row.colorHex && isLooseWish(row)
+                    ? { material: row.material || null, colorHex: row.colorHex }
+                    : null),
+                needG: row.grams != null ? row.grams * quantity : null,
+              }}
               label={
-                single && row.tool == null ? undefined : (
-                  <>
+                single && row.tool == null && !row.sliced ? undefined : (
+                  <span className="inline-flex flex-wrap items-center gap-x-1">
                     {row.tool != null ? `Tool T${row.tool}` : `Colour ${index + 1}`}
                     {row.grams != null && (
                       <span className="font-normal text-[var(--color-ink-faint)]">
-                        {' '}
                         · {Math.round(row.grams * 10) / 10} g a print
                       </span>
                     )}
-                  </>
+                    {row.sliced && (
+                      <span className="inline-flex items-center gap-1 font-normal text-[var(--color-ink-faint)]">
+                        · sliced as
+                        <Swatch color={row.sliced.colorHex} />
+                        {row.sliced.material}
+                      </span>
+                    )}
+                  </span>
                 )
               }
             />

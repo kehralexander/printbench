@@ -28,6 +28,7 @@ import {
   filamentsInput,
   suggestionHint,
   withFileTools,
+  withSliced,
 } from './request-fields'
 import { RequestPricingPanel } from './request-pricing'
 import type { QueueBilling, QueueRow } from './request-row'
@@ -136,6 +137,18 @@ export function RequestEditor({
     setEstimate(text)
     setHint(suggestionHint(suggestion.source))
   }
+
+  // What the linked file was sliced in, so each pick can be checked against it.
+  useEffect(() => {
+    if (!open || !request.modelId || !request.modelFileId) return
+    const fileAtOpen = request.modelFileId
+    void filamentsForFile(request.modelId, fileAtOpen).then(({ tools }) => {
+      // The file picker may have moved on; its own answer then stands.
+      if (toolsFor.current == null || toolsFor.current === fileAtOpen) {
+        setFilamentRows((rows) => withSliced(rows, tools))
+      }
+    })
+  }, [open, request.modelId, request.modelFileId])
 
   // A request linked to a model but without an estimate gets one offered.
   useEffect(() => {
@@ -268,6 +281,7 @@ export function RequestEditor({
               rows={filamentRows}
               onChange={setFilamentRows}
               options={filaments}
+              quantity={Math.max(1, (Number(quantity) || 1) - request.printsDone)}
             />
 
             {request.modelId && (

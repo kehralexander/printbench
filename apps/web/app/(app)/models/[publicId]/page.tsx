@@ -6,7 +6,7 @@ import { headers } from 'next/headers'
 import { sql } from 'drizzle-orm'
 import { AlertTriangle, Box, Boxes, FolderOpen, HardDrive, Package } from 'lucide-react'
 import { getDb, type ProjectPlate } from '@pb/db'
-import { filamentOptions } from '@/lib/filament-options'
+import { filamentOptions, loadedSlots, withLoadedOn } from '@/lib/filament-options'
 import { getSessionUser } from '@pb/auth'
 import {
   can,
@@ -293,7 +293,11 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
     user ? isLiked(db, user.id, model.id) : Promise.resolve(false),
     canQueue ? openRequestsForModel(db, model.id) : Promise.resolve([]),
     canLogPrints && !spoolmanEnabled() ? listSpools(db) : Promise.resolve([]),
-    canQueue ? filamentOptions(db) : Promise.resolve([]),
+    canQueue
+      ? Promise.all([filamentOptions(db), loadedSlots(db)]).then(([options, slots]) =>
+          withLoadedOn(options, slots),
+        )
+      : Promise.resolve([]),
     listNotes(db, model.id),
     listPhotos(db, model.id),
   ])

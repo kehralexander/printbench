@@ -151,3 +151,4 @@ export function formatEstimate(minutes: number): string {
 }
 
 export * from './request-filaments'
+export * from './filament-match'

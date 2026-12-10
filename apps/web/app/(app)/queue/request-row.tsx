@@ -43,12 +43,15 @@ import { formatDate } from '@/lib/format'
 import type { FilamentOption } from '@/lib/filament-options'
 import { ClockTime } from '@/components/ui/clock-time'
 import { ChangeSpool, type LoadTarget } from '@/components/printer/change-spool'
+import { FilamentMatches, type FilamentMatchView } from './filament-matches'
 import { partName, partNameFromFile } from './grouping'
 import { LinkPicker } from './link-picker'
 import { RequestEditor } from './request-editor'
 import { SendButton } from './send-button'
 import { ShareStatusDialog } from './share-status'
 import { removeRequest, setRequestModel, setStatus, splitRequestIntoPlates } from './actions'
+
+export type { FilamentMatchView }
 
 export interface SpoolBadge {
   remainingG: number | null
@@ -96,6 +99,14 @@ export interface SpoolShortfall {
 export interface QueueFilament extends RequestFilament {
   /** Live state of its Spoolman spool; null when Spoolman is off, down, or lost it. */
   spool: SpoolBadge | null
+  /**
+   * What a loose wish (a colour or material, no spool) would be printed in,
+   * closest first; null when it pinned a spool, asks for nothing, or is no
+   * longer waiting.
+   */
+  matches?: FilamentMatchView[] | null
+  /** When a loose wish matches nothing: the nearest spools anyway, nearest first. */
+  nearest?: FilamentMatchView[] | null
 }
 
 /** Where a request's price stands, for whoever does the charging. */
@@ -742,6 +753,7 @@ export function FilamentLine({
   request,
   showPrinter = true,
   load = null,
+  canPin = false,
   className,
 }: {
   request: QueueRow
@@ -749,6 +761,8 @@ export function FilamentLine({
   showPrinter?: boolean
   /** Offer to load a missing spool into this printer. */
   load?: LoadTarget | null
+  /** May settle a loose filament on a spool from its list of matches. */
+  canPin?: boolean
   className?: string
 }) {
   const { named, look, closed } = describeRequest(request)
@@ -792,6 +806,9 @@ export function FilamentLine({
         </span>
       )}
       {look && <span className="text-[var(--color-ink)]">{look}</span>}
+      {!closed && request.status === 'requested' && (
+        <FilamentMatches requestId={request.id} filaments={request.filaments} canPin={canPin} />
+      )}
       {verdict?.loaded && (
         <span>
           · {showPrinter && `${verdict.printerName} `}
@@ -1034,7 +1051,14 @@ export function RequestRow({
           )}
         </p>
 
-        {!closed && <FilamentLine request={request} load={context.loadTarget} className="mt-1" />}
+        {!closed && (
+          <FilamentLine
+            request={request}
+            load={context.loadTarget}
+            canPin={context.canRun || request.mine}
+            className="mt-1"
+          />
+        )}
         <SpoolNotes request={request} />
         <OnPrinterNote request={request} left={left} />
         <NextOnNote request={request} />
@@ -1152,7 +1176,13 @@ export function RequestPart({
             {!context.billing && ' · ↑ printing now'}
           </span>
         ) : (
-          !closed && <FilamentLine request={request} load={context.loadTarget} />
+          !closed && (
+            <FilamentLine
+              request={request}
+              load={context.loadTarget}
+              canPin={context.canRun || request.mine}
+            />
+          )
         )}
       </span>
       <span className="ml-11 w-16 shrink-0 text-right tabular-nums text-[var(--color-ink-muted)] md:ml-0">

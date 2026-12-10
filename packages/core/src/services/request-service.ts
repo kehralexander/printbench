@@ -752,6 +752,44 @@ export async function updateRequest(
   })
 }
 
+/** The spool to print one filament row in, as the inventory describes it. */
+export interface FilamentPick {
+  material: string | null
+  colorName: string | null
+  colorHex: string | null
+  spoolId?: string | null
+  spoolmanSpoolId?: number | null
+}
+
+/**
+ * Settles one loose row ("PLA, about this blue") on a particular spool,
+ * keeping the row's tool and grams: the file still decides those. Goes
+ * through `updateRequest`, so a quote that priced the loose wish is flagged
+ * for quoting again like any other edit.
+ */
+export async function pinRequestFilament(
+  db: Database,
+  requestId: string,
+  index: number,
+  pick: FilamentPick,
+): Promise<void> {
+  if (pick.spoolId == null && pick.spoolmanSpoolId == null) {
+    throw new RequestValidationError('Pick a spool to print it in.')
+  }
+  const rows = await readFilaments(db, requestId)
+  const row = Number.isInteger(index) ? rows[index] : undefined
+  if (!row) throw new RequestValidationError('That filament is no longer on the request.')
+  rows[index] = {
+    ...row,
+    material: pick.material,
+    colorName: pick.colorName,
+    colorHex: pick.colorHex,
+    spoolId: pick.spoolId ?? null,
+    spoolmanSpoolId: pick.spoolmanSpoolId ?? null,
+  }
+  await updateRequest(db, requestId, { filaments: rows })
+}
+
 /**
  * A quote stands as given: changing what it was worked out from flags it for
  * quoting again rather than moving a price someone may already have agreed.

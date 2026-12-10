@@ -1,9 +1,12 @@
 import {
   describeSpoolmanSpool,
+  loadedFilament,
+  printerSnapshots,
   listFilaments,
   listSpoolmanSpools,
   listSpools,
   spoolmanEnabled,
+  type PrinterSlots,
 } from '@pb/core'
 import type { Database } from '@pb/db'
 
@@ -20,6 +23,14 @@ export interface FilamentOption {
   spoolId?: string
   /** Picker group heading. */
   group: string
+  /** Grams left, for a spool; absent for a filament type. */
+  remainingG?: number | null
+  /**
+   * "in Kobra X slot 2" when the slot reports this very spool; "like Kobra X
+   * slot 2" when it holds the same material and colour, which is all a
+   * printer without spool tracking can tell.
+   */
+  loadedOn?: string | null
 }
 
 /**
@@ -57,6 +68,7 @@ export async function filamentOptions(db: Database): Promise<FilamentOption[]> {
         colorHex: spool.colorHex,
         spoolmanSpoolId: spool.id,
         group: spool.location ?? 'No location',
+        remainingG: spool.remainingG,
       }))
       .sort((a, b) => a.group.localeCompare(b.group) || a.label.localeCompare(b.label))
   }
@@ -100,8 +112,47 @@ export async function filamentOptions(db: Database): Promise<FilamentOption[]> {
       colorHex: spool.filament.colorHex?.toLowerCase() || null,
       spoolId: spool.id,
       group: 'Spools',
+      remainingG: spool.remainingG,
     }))
     .sort((a, b) => a.label.localeCompare(b.label))
 
   return [...options, ...spools]
+}
+
+/**
+ * The options, each marked with the printer slot it is loaded in.
+ *
+ * Asked the same way the queue asks whether a request is loaded: a Spoolman
+ * spool by its id, anything else by material and a close colour. So the
+ * picker's "on Kobra X" agrees with the queue row's once saved.
+ */
+export function withLoadedOn(
+  options: FilamentOption[],
+  printers: PrinterSlots[],
+): FilamentOption[] {
+  if (options.length === 0 || printers.length === 0) return options
+  return options.map((option) => {
+    const verdict = loadedFilament(
+      {
+        material: option.material || null,
+        colorHex: option.colorHex,
+        spoolmanSpoolId: option.spoolmanSpoolId ?? null,
+      },
+      printers,
+    )
+    if (!verdict?.loaded) return option
+    const exact =
+      option.spoolmanSpoolId != null && verdict.slot.spoolmanSpoolId === option.spoolmanSpoolId
+    return {
+      ...option,
+      loadedOn: `${exact ? 'in' : 'like'} ${verdict.printerName} slot ${verdict.slot.index + 1}`,
+    }
+  })
+}
+
+/** What the watched printers have loaded, from the worker's last reading. */
+export async function loadedSlots(db: Database): Promise<PrinterSlots[]> {
+  return (await printerSnapshots(db))
+    .filter((printer) => printer.fresh && printer.status?.slots)
+    .map((printer) => ({ printerName: printer.name, slots: printer.status!.slots! }))
 }

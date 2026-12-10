@@ -9,6 +9,7 @@ import {
   addPayment,
   assertCan,
   createInvoice,
+  pinRequestFilament,
   deletePayment,
   getSettings,
   listPayments,
@@ -58,6 +59,7 @@ import { getDb, schema } from '@pb/db'
 import { and, eq, inArray, isNull } from 'drizzle-orm'
 import { getStartedQueue, JOB } from '@pb/jobs'
 import { audit } from '@/lib/audit'
+import { filamentOptions } from '@/lib/filament-options'
 import {
   sendFileToPrinter,
   sendSliceToPrinter,
@@ -505,6 +507,45 @@ export async function editRequest(requestId: string, patch: RequestPatch): Promi
     return { ok: true }
   } catch (error) {
     return { ok: false, error: describe(error, 'Could not save that change.') }
+  }
+}
+
+/**
+ * Settles one loose filament row on a spool, from the queue row's list of
+ * what it matches: the one-click version of opening Edit and picking it.
+ *
+ * Takes the option's id, not its fields, and looks it up in the inventory
+ * again, so what is written is what the inventory says that spool is.
+ */
+export async function pinFilament(
+  requestId: string,
+  index: number,
+  optionId: string,
+): Promise<Result> {
+  try {
+    const authorized = await authorize(requestId, 'edit')
+    if (!authorized.ok) return authorized
+    const option = (await filamentOptions(getDb())).find((candidate) => candidate.id === optionId)
+    if (!option || (option.spoolId == null && option.spoolmanSpoolId == null)) {
+      return { ok: false, error: 'That spool is no longer on hand.' }
+    }
+    await pinRequestFilament(getDb(), requestId, index, {
+      material: option.material || null,
+      colorName: option.colorName,
+      colorHex: option.colorHex,
+      spoolId: option.spoolId ?? null,
+      spoolmanSpoolId: option.spoolmanSpoolId ?? null,
+    })
+    await audit(
+      authorized.user,
+      'request.updated',
+      { type: 'request', id: requestId, label: authorized.request.title },
+      { changed: 'filaments', spool: option.label },
+    )
+    revalidateFor(authorized.request)
+    return { ok: true }
+  } catch (error) {
+    return { ok: false, error: describe(error, 'Could not pin that spool.') }
   }
 }
 

@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { sql } from 'drizzle-orm'
 import { createDb } from '@pb/db'
+import { createSpool } from './filament-service'
 import { deletePrint, listPrints, printStats, updatePrint } from './print-service'
 import {
   RequestValidationError,
@@ -14,6 +15,7 @@ import {
   listRequests,
   openRequestsForModel,
   parseRequestLines,
+  pinRequestFilament,
   queueStats,
   requesterSuggestions,
   setRequestStatus,
@@ -380,6 +382,60 @@ describe('print queue', { tags: ['integration'] }, () => {
       const { id } = await createRequest(db, { title: 'Vase' }, USER)
       await expect(updateRequest(db, id, {})).resolves.toBeUndefined()
       expect((await getRequest(db, id))?.title).toBe('Vase')
+    })
+
+    it('pins one loose filament to a spool, keeping its tool, grams and the other rows', async () => {
+      const spoolId = await createSpool(db, {
+        filament: {
+          name: 'Pin test navy',
+          material: 'PLA',
+          colorName: 'Navy',
+          colorHex: '#17223b',
+        },
+        remainingG: 500,
+      })
+      const { id } = await createRequest(
+        db,
+        {
+          title: 'Two-colour sign',
+          filaments: [
+            { tool: 0, material: 'PLA', colorHex: '#1b2a4a', grams: 40 },
+            { tool: 1, material: 'PLA', colorHex: '#ffffff', grams: 5 },
+          ],
+        },
+        USER,
+      )
+
+      await pinRequestFilament(db, id, 0, {
+        material: 'PLA',
+        colorName: 'Navy',
+        colorHex: '#17223b',
+        spoolId,
+      })
+
+      try {
+        expect((await getRequest(db, id))?.filaments).toMatchObject([
+          { tool: 0, grams: 40, colorHex: '#17223b', colorName: 'Navy', spoolId },
+          { tool: 1, grams: 5, colorHex: '#ffffff', spoolId: null },
+        ])
+        // A row that is not there, or a pick that is no spool, changes nothing.
+        await expect(
+          pinRequestFilament(db, id, 5, {
+            material: 'PLA',
+            colorName: null,
+            colorHex: null,
+            spoolId,
+          }),
+        ).rejects.toThrow(RequestValidationError)
+        await expect(
+          pinRequestFilament(db, id, 1, { material: 'PLA', colorName: null, colorHex: '#000000' }),
+        ).rejects.toThrow(RequestValidationError)
+      } finally {
+        await db.execute(sql`DELETE FROM print_requests WHERE id = ${id}`)
+        await db.execute(sql`DELETE FROM filament_stock_changes WHERE spool_id = ${spoolId}`)
+        await db.execute(sql`DELETE FROM filament_spools WHERE id = ${spoolId}`)
+        await db.execute(sql`DELETE FROM filaments WHERE name = 'Pin test navy'`)
+      }
     })
 
     it('deletes', async () => {
