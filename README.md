@@ -44,7 +44,7 @@ This is a fork of [PrintBench/printbench](https://github.com/PrintBench/printben
 - **Filament matching**: a request for a material and a colour lists the spools that match, closest-looking first, and one click pins the spool to print it in.
 - **G-code previews**, adding, renaming and deleting files in an existing model, choosing its thumbnail, and a consistent design across every page.
 
-See the [release notes](docs/releases/v0.18.0.md) for the details and upgrade notes.
+See the [release notes](docs/releases/v0.18.1.md) for the details and upgrade notes.
 
 ## Features
 
