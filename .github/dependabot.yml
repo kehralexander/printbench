@@ -33,3 +33,9 @@ updates:
     directory: /docker
     schedule:
       interval: weekly
+    ignore:
+      # Crashes `npm ci` in the release's emulated arm64 build, which PR CI does
+      # not run (see docker/Dockerfile). A bump to it would pass CI and break
+      # the next release.
+      - dependency-name: node
+        versions: ['26.15.x']

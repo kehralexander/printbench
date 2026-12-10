@@ -6,7 +6,11 @@
 
 FROM golang:1.26.11-alpine AS go-toolchain
 
-FROM node:26-slim AS node-base
+# Pinned: Node 26.15.0 dies with SIGILL in `npm ci` when the release workflow
+# builds arm64 under QEMU (tonistiigi/binfmt 10.2.3), which failed v0.18.0.
+# PR CI builds amd64 only and would not notice, so test an arm64 build before
+# moving past 26.14.0.
+FROM node:26.14.0-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS node-base
 # npm 11.21.3 bundles the patched Undici 6.29.1 used by node-gyp.
 RUN npm install --global --no-audit --no-fund npm@11.21.3 && npm cache clean --force
 
