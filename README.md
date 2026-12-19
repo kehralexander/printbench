@@ -55,7 +55,7 @@ See the [release notes](docs/releases/v0.19.0.md) for the details and upgrade no
 - **Know your filament stock.** Manage individual spools, weigh remaining filament, and track multi-spool print consumption and costs.
 - **Keep a print log.** Record printer, material, settings, rating and notes, and see a success rate per model.
 - **A print queue for the household.** Paste a list of things people asked for, one per line, and Layerlode links the ones it recognises.
-- **Hand files to your slicer.** Open in Bambu Studio, Creality Print, OrcaSlicer, PrusaSlicer, Cura or Lychee, and send sliced files to OctoPrint, Moonraker or PrusaLink printers.
+- **Hand files to your slicer.** Open in Bambu Studio, Creality Print, OrcaSlicer, Snapmaker Orca, PrusaSlicer, Cura or Lychee, and send sliced files to OctoPrint, Moonraker or PrusaLink printers.
 - **Import from model sites.** Paste a MakerWorld, Printables or Thingiverse link, or drop in a 3MF and let its embedded details fill in the blanks.
 - **Send a model from your browser.** The [Layerlode browser clipper](docs/model-imports.md#browser-clipper) imports the current model page into a library you choose.
 - **Share one model by link**, or invite people as viewers, members or admins.

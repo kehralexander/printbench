@@ -2,9 +2,7 @@
  * Opening a file directly in a desktop slicer.
  *
  * Every modern slicer registers a custom URL scheme, so a link can hand a file
- * straight to it. That covers Bambu Studio, Creality Print, Orca, PrusaSlicer,
- * Cura and Lychee for the price of one feature — and it works for any printer,
- * including ones with no network API at all.
+ * straight to it. This works for any printer, including ones with no network API.
  *
  * It is also the honest answer for Bambu specifically: their printers have no
  * simple HTTP upload, and pushing to them means FTPS plus MQTT with LAN mode
@@ -29,7 +27,13 @@
  */
 
 export type SlicerId =
-  'bambustudio' | 'crealityprint' | 'orcaslicer' | 'prusaslicer' | 'cura' | 'lychee'
+  | 'bambustudio'
+  | 'crealityprint'
+  | 'orcaslicer'
+  | 'snapmaker-orca'
+  | 'prusaslicer'
+  | 'cura'
+  | 'lychee'
 
 export interface Slicer {
   id: SlicerId
@@ -68,6 +72,13 @@ export const SLICERS: readonly Slicer[] = [
     scheme: 'orcaslicer://open',
     accepts: ['stl', '3mf', 'obj', 'step', 'stp'],
     hint: 'Orca Slicer 1.8 or later registers this link.',
+  },
+  {
+    id: 'snapmaker-orca',
+    label: 'Snapmaker Orca',
+    scheme: 'snapmaker-orca://open',
+    accepts: ['stl', '3mf', 'obj', 'step', 'stp'],
+    hint: 'Associate snapmaker-orca:// links with Snapmaker Orca on this computer.',
   },
   {
     id: 'prusaslicer',

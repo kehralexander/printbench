@@ -417,6 +417,15 @@ describe('slicer handoff', () => {
     )
   })
 
+  it('opens a signed 3MF URL in Snapmaker Orca without losing the file query', () => {
+    const slicer = slicersFor('3mf').find((candidate) => candidate.label === 'Snapmaker Orca')
+    expect(slicer).toBeDefined()
+    const file = 'https://prints.example.com/Part%201.3mf?token=x&expires=123'
+    expect(slicerUrl(slicer!, file)).toBe(
+      'snapmaker-orca://open?file=https%3A%2F%2Fprints.example.com%2FPart%25201.3mf%3Ftoken%3Dx%26expires%3D123',
+    )
+  })
+
   it('covers every slicer the plan named', () => {
     expect(SLICERS.map((s) => s.id).sort()).toEqual([
       'bambustudio',
@@ -425,6 +434,7 @@ describe('slicer handoff', () => {
       'lychee',
       'orcaslicer',
       'prusaslicer',
+      'snapmaker-orca',
     ])
   })
 
